@@ -9,6 +9,8 @@ export interface AppConfig {
   sessionTtlHours: number;
   maxUploadBytes: number;
   trustProxy: boolean;
+  authRateLimitWindowMs: number;
+  authRateLimitMax: number;
   adminSeed?: {
     email: string;
     password: string;
@@ -28,8 +30,10 @@ export function loadConfig(): AppConfig {
     dataDir: path.resolve(process.env.DATA_DIR ?? './data'),
     databaseUrl: process.env.DATABASE_URL?.trim() || undefined,
     sessionTtlHours: Number(process.env.SESSION_TTL_HOURS ?? 24),
-    maxUploadBytes: Number(process.env.MAX_UPLOAD_BYTES ?? 25 * 1024 * 1024),
+    maxUploadBytes: Number(process.env.MAX_UPLOAD_BYTES ?? 10 * 1024 * 1024), // 10 MB default cap
     trustProxy: process.env.TRUST_PROXY === 'true',
+    authRateLimitWindowMs: Number(process.env.AUTH_RATE_LIMIT_WINDOW_MS ?? 15 * 60 * 1000),
+    authRateLimitMax: Number(process.env.AUTH_RATE_LIMIT_MAX ?? 20),
     adminSeed:
       adminEmail && adminPassword
         ? {

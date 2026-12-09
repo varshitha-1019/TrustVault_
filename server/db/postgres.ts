@@ -148,6 +148,11 @@ export class PostgresAdapter implements DbAdapter {
       CREATE TRIGGER prevent_audit_delete
         BEFORE DELETE ON audit_logs
         FOR EACH ROW EXECUTE FUNCTION reject_audit_mutation();
+
+      DROP TRIGGER IF EXISTS prevent_audit_truncate ON audit_logs;
+      CREATE TRIGGER prevent_audit_truncate
+        BEFORE TRUNCATE ON audit_logs
+        FOR EACH STATEMENT EXECUTE FUNCTION reject_audit_mutation();
     `);
   }
 

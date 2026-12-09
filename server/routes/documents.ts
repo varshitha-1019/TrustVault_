@@ -2,8 +2,10 @@ import crypto from 'node:crypto';
 import path from 'node:path';
 import { Router, type Response } from 'express';
 import multer from 'multer';
+import { z } from 'zod';
 import type { AppConfig } from '../config.js';
 import type {
+  AuditLogRow,
   DbAdapter,
   OwnedDocumentSummary,
   SharedDocumentSummary,
@@ -11,7 +13,8 @@ import type {
 import { getRequestContext, requireAuth } from '../security/auth.js';
 import { authorizeDocumentAccess } from '../security/authz.js';
 import { sha256Hex } from '../security/crypto.js';
-import { appendAuditEvent, recordAuditEvent } from '../services/audit.js';
+import { sniffMimeType } from '../security/mime.js';
+import { appendAuditEvent, recordAuditEvent, verifyAuditChain } from '../services/audit.js';
 
 const ACTIVE_SCRIPT_MIME_TYPES = new Set([
   'text/html',
@@ -23,6 +26,12 @@ const ACTIVE_SCRIPT_MIME_TYPES = new Set([
   'text/xml',
   'application/xml',
 ]);
+
+const uploadBodySchema = z
+  .object({
+    title: z.string().trim().max(180).optional(),
+  })
+  .strict();
 
 export function sanitizeFilename(rawName: string): string {
   const base = path.basename(rawName || 'document');
@@ -43,7 +52,7 @@ export function sendDocumentContent(
   const asciiFallback = safeName.replace(/[^\x20-\x7E]/g, '_').replace(/"/g, '');
   const encodedName = encodeURIComponent(safeName);
 
-  // Neutralize stored XSS if untrusted HTML/SVG/JS is viewed inline
+  // Neutralize stored XSS if untrusted HTML/SVG/JS/XML is viewed inline
   const safeInlineType = ACTIVE_SCRIPT_MIME_TYPES.has(opts.mimeType.toLowerCase())
     ? 'text/plain; charset=utf-8'
     : opts.mimeType || 'application/octet-stream';
@@ -158,6 +167,12 @@ export function createDocumentsRouter(db: DbAdapter, config: AppConfig): Router 
   router.post('/', upload.single('file'), async (req, res, next) => {
     try {
       const user = req.user!;
+      const parsedBody = uploadBodySchema.safeParse(req.body ?? {});
+      if (!parsedBody.success) {
+        res.status(400).json({ error: 'Invalid upload metadata fields' });
+        return;
+      }
+
       const file = req.file;
       if (!file) {
         res.status(400).json({ error: 'A file upload ("file" field) is required' });
@@ -165,9 +180,9 @@ export function createDocumentsRouter(db: DbAdapter, config: AppConfig): Router 
       }
 
       const originalFilename = sanitizeFilename(file.originalname);
-      const rawTitle = typeof req.body?.title === 'string' ? req.body.title.trim() : '';
-      const title = (rawTitle || originalFilename).slice(0, 180);
-      const mimeType = (file.mimetype || 'application/octet-stream').slice(0, 120);
+      const title = (parsedBody.data.title || originalFilename).slice(0, 180);
+      // Magic-byte sniffing overrides untrusted client MIME headers
+      const mimeType = sniffMimeType(file.buffer, file.mimetype, originalFilename).slice(0, 120);
       const sizeBytes = file.buffer.length;
       const digest = sha256Hex(file.buffer);
       const docId = crypto.randomUUID();
@@ -196,6 +211,7 @@ export function createDocumentsRouter(db: DbAdapter, config: AppConfig): Router 
             ...getRequestContext(req),
             originalFilename,
             mimeType,
+            declaredMimeType: file.mimetype,
             sizeBytes,
             sha256: digest,
           },
@@ -226,19 +242,17 @@ export function createDocumentsRouter(db: DbAdapter, config: AppConfig): Router 
       const authz = await authorizeDocumentAccess(db, user, docId, 'view');
 
       if (!authz.allowed) {
-        if (authz.reason === 'not_found') {
-          res.status(404).json({ error: 'Document not found' });
-          return;
+        if (authz.document) {
+          await recordAuditEvent(db, {
+            actorUserId: user.id,
+            actorEmail: user.email,
+            action: 'access_denied',
+            documentId: authz.document.id,
+            documentTitle: authz.document.title,
+            metadata: { ...getRequestContext(req), endpoint: 'metadata' },
+          });
         }
-        await recordAuditEvent(db, {
-          actorUserId: user.id,
-          actorEmail: user.email,
-          action: 'access_denied',
-          documentId: authz.document?.id ?? docId,
-          documentTitle: authz.document?.title ?? null,
-          metadata: { ...getRequestContext(req), endpoint: 'metadata' },
-        });
-        res.status(403).json({ error: 'Access denied' });
+        res.status(404).json({ error: 'Document not found' });
         return;
       }
 
@@ -270,19 +284,17 @@ export function createDocumentsRouter(db: DbAdapter, config: AppConfig): Router 
       const authz = await authorizeDocumentAccess(db, user, docId, 'view');
 
       if (!authz.allowed) {
-        if (authz.reason === 'not_found') {
-          res.status(404).json({ error: 'Document not found' });
-          return;
+        if (authz.document) {
+          await recordAuditEvent(db, {
+            actorUserId: user.id,
+            actorEmail: user.email,
+            action: 'access_denied',
+            documentId: authz.document.id,
+            documentTitle: authz.document.title,
+            metadata: { ...getRequestContext(req), endpoint: 'view' },
+          });
         }
-        await recordAuditEvent(db, {
-          actorUserId: user.id,
-          actorEmail: user.email,
-          action: 'access_denied',
-          documentId: authz.document?.id ?? docId,
-          documentTitle: authz.document?.title ?? null,
-          metadata: { ...getRequestContext(req), endpoint: 'view' },
-        });
-        res.status(403).json({ error: 'Access denied' });
+        res.status(404).json({ error: 'Document not found' });
         return;
       }
 
@@ -291,7 +303,7 @@ export function createDocumentsRouter(db: DbAdapter, config: AppConfig): Router 
         [docId]
       );
       if (!blob) {
-        res.status(404).json({ error: 'Document content not found' });
+        res.status(404).json({ error: 'Document not found' });
         return;
       }
 
@@ -323,23 +335,25 @@ export function createDocumentsRouter(db: DbAdapter, config: AppConfig): Router 
       const authz = await authorizeDocumentAccess(db, user, docId, 'download');
 
       if (!authz.allowed) {
-        if (authz.reason === 'not_found') {
-          res.status(404).json({ error: 'Document not found' });
+        if (authz.document) {
+          await recordAuditEvent(db, {
+            actorUserId: user.id,
+            actorEmail: user.email,
+            action: 'access_denied',
+            documentId: authz.document.id,
+            documentTitle: authz.document.title,
+            metadata: {
+              ...getRequestContext(req),
+              endpoint: 'download',
+              reason: authz.reason,
+            },
+          });
+        }
+        if (authz.status === 403) {
+          res.status(403).json({ error: 'Download permission denied' });
           return;
         }
-        await recordAuditEvent(db, {
-          actorUserId: user.id,
-          actorEmail: user.email,
-          action: 'access_denied',
-          documentId: authz.document?.id ?? docId,
-          documentTitle: authz.document?.title ?? null,
-          metadata: {
-            ...getRequestContext(req),
-            endpoint: 'download',
-            reason: 'insufficient_permission_or_not_shared',
-          },
-        });
-        res.status(403).json({ error: 'Download permission denied' });
+        res.status(404).json({ error: 'Document not found' });
         return;
       }
 
@@ -348,7 +362,7 @@ export function createDocumentsRouter(db: DbAdapter, config: AppConfig): Router 
         [docId]
       );
       if (!blob) {
-        res.status(404).json({ error: 'Document content not found' });
+        res.status(404).json({ error: 'Document not found' });
         return;
       }
 
@@ -373,6 +387,49 @@ export function createDocumentsRouter(db: DbAdapter, config: AppConfig): Router 
     }
   });
 
+  router.get('/:id/audit', async (req, res, next) => {
+    try {
+      const user = req.user!;
+      const docId = req.params.id!;
+      const authz = await authorizeDocumentAccess(db, user, docId, 'audit', {
+        includeDeleted: true,
+      });
+
+      if (!authz.allowed) {
+        if (authz.document) {
+          await recordAuditEvent(db, {
+            actorUserId: user.id,
+            actorEmail: user.email,
+            action: 'access_denied',
+            documentId: authz.document.id,
+            documentTitle: authz.document.title,
+            metadata: { ...getRequestContext(req), endpoint: 'document_audit' },
+          });
+        }
+        res.status(404).json({ error: 'Document not found' });
+        return;
+      }
+
+      const logs = await db.all<AuditLogRow>(
+        'SELECT * FROM audit_logs WHERE document_id = ? ORDER BY seq DESC',
+        [docId]
+      );
+      const verification = await verifyAuditChain(db);
+
+      res.json({
+        document: {
+          id: authz.document.id,
+          title: authz.document.title,
+          deleted_at: authz.document.deleted_at,
+        },
+        logs,
+        verification,
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
   router.delete('/:id', async (req, res, next) => {
     try {
       const user = req.user!;
@@ -380,19 +437,17 @@ export function createDocumentsRouter(db: DbAdapter, config: AppConfig): Router 
       const authz = await authorizeDocumentAccess(db, user, docId, 'manage');
 
       if (!authz.allowed) {
-        if (authz.reason === 'not_found') {
-          res.status(404).json({ error: 'Document not found' });
-          return;
+        if (authz.document) {
+          await recordAuditEvent(db, {
+            actorUserId: user.id,
+            actorEmail: user.email,
+            action: 'access_denied',
+            documentId: authz.document.id,
+            documentTitle: authz.document.title,
+            metadata: { ...getRequestContext(req), endpoint: 'delete' },
+          });
         }
-        await recordAuditEvent(db, {
-          actorUserId: user.id,
-          actorEmail: user.email,
-          action: 'access_denied',
-          documentId: authz.document?.id ?? docId,
-          documentTitle: authz.document?.title ?? null,
-          metadata: { ...getRequestContext(req), endpoint: 'delete' },
-        });
-        res.status(403).json({ error: 'Only the document owner or an admin can delete this document' });
+        res.status(404).json({ error: 'Document not found' });
         return;
       }
 

@@ -41,12 +41,20 @@ export function clearSessionCookie(res: Response, config: AppConfig): void {
 }
 
 /**
- * Defense-in-depth CSRF check: if a browser sends an Origin header on a mutating
- * request, require it to match the server's Host header.
+ * Defense-in-depth CSRF guard:
+ * 1. Requires the custom X-Requested-With header on all mutating API requests
+ *    (simple HTML forms / cross-origin requests cannot attach custom headers).
+ * 2. When an Origin header is present, verifies it matches the server Host.
  */
-export function csrfOriginGuard(req: Request, res: Response, next: NextFunction): void {
+export function csrfGuard(req: Request, res: Response, next: NextFunction): void {
   if (req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS') {
     next();
+    return;
+  }
+
+  const xRequestedWith = req.get('x-requested-with');
+  if (!xRequestedWith || xRequestedWith.trim().length === 0) {
+    res.status(403).json({ error: 'Forbidden: missing X-Requested-With CSRF header' });
     return;
   }
 
@@ -133,6 +141,18 @@ export function attachSession(db: DbAdapter) {
 export function requireAuth(req: Request, res: Response, next: NextFunction): void {
   if (!req.user) {
     res.status(401).json({ error: 'Authentication required' });
+    return;
+  }
+  next();
+}
+
+export function requireAdmin(req: Request, res: Response, next: NextFunction): void {
+  if (!req.user) {
+    res.status(401).json({ error: 'Authentication required' });
+    return;
+  }
+  if (req.user.role !== 'admin') {
+    res.status(403).json({ error: 'Admin access required' });
     return;
   }
   next();

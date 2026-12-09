@@ -3,21 +3,22 @@ import { Router } from 'express';
 import { z } from 'zod';
 import type {
   DbAdapter,
-  DocumentWithOwnerRow,
   ShareRow,
   ShareWithUserRow,
   UserRow,
 } from '../db/types.js';
 import { getRequestContext, requireAuth } from '../security/auth.js';
-import { authorizeDocumentAccess } from '../security/authz.js';
+import { authorizeDocumentAccess, authorizeShareTokenAccess } from '../security/authz.js';
 import { generateOpaqueToken } from '../security/crypto.js';
 import { appendAuditEvent, recordAuditEvent } from '../services/audit.js';
 import { sendDocumentContent } from './documents.js';
 
-const grantShareSchema = z.object({
-  email: z.string().trim().email().max(254),
-  permission: z.enum(['view', 'download']),
-});
+const grantShareSchema = z
+  .object({
+    email: z.string().trim().email().max(254),
+    permission: z.enum(['view', 'download']),
+  })
+  .strict();
 
 export function createDocumentSharesRouter(db: DbAdapter): Router {
   const router = Router({ mergeParams: true });
@@ -30,19 +31,17 @@ export function createDocumentSharesRouter(db: DbAdapter): Router {
       const authz = await authorizeDocumentAccess(db, user, docId, 'manage');
 
       if (!authz.allowed) {
-        if (authz.reason === 'not_found') {
-          res.status(404).json({ error: 'Document not found' });
-          return;
+        if (authz.document) {
+          await recordAuditEvent(db, {
+            actorUserId: user.id,
+            actorEmail: user.email,
+            action: 'access_denied',
+            documentId: authz.document.id,
+            documentTitle: authz.document.title,
+            metadata: { ...getRequestContext(req), endpoint: 'list_shares' },
+          });
         }
-        await recordAuditEvent(db, {
-          actorUserId: user.id,
-          actorEmail: user.email,
-          action: 'access_denied',
-          documentId: authz.document?.id ?? docId,
-          documentTitle: authz.document?.title ?? null,
-          metadata: { ...getRequestContext(req), endpoint: 'list_shares' },
-        });
-        res.status(403).json({ error: 'Only the document owner or an admin can view shares' });
+        res.status(404).json({ error: 'Document not found' });
         return;
       }
 
@@ -68,19 +67,17 @@ export function createDocumentSharesRouter(db: DbAdapter): Router {
       const authz = await authorizeDocumentAccess(db, user, docId, 'manage');
 
       if (!authz.allowed) {
-        if (authz.reason === 'not_found') {
-          res.status(404).json({ error: 'Document not found' });
-          return;
+        if (authz.document) {
+          await recordAuditEvent(db, {
+            actorUserId: user.id,
+            actorEmail: user.email,
+            action: 'access_denied',
+            documentId: authz.document.id,
+            documentTitle: authz.document.title,
+            metadata: { ...getRequestContext(req), endpoint: 'grant_share' },
+          });
         }
-        await recordAuditEvent(db, {
-          actorUserId: user.id,
-          actorEmail: user.email,
-          action: 'access_denied',
-          documentId: authz.document?.id ?? docId,
-          documentTitle: authz.document?.title ?? null,
-          metadata: { ...getRequestContext(req), endpoint: 'grant_share' },
-        });
-        res.status(403).json({ error: 'Only the document owner or an admin can share this document' });
+        res.status(404).json({ error: 'Document not found' });
         return;
       }
 
@@ -197,19 +194,17 @@ export function createDocumentSharesRouter(db: DbAdapter): Router {
       const authz = await authorizeDocumentAccess(db, user, docId, 'manage');
 
       if (!authz.allowed) {
-        if (authz.reason === 'not_found') {
-          res.status(404).json({ error: 'Document not found' });
-          return;
+        if (authz.document) {
+          await recordAuditEvent(db, {
+            actorUserId: user.id,
+            actorEmail: user.email,
+            action: 'access_denied',
+            documentId: authz.document.id,
+            documentTitle: authz.document.title,
+            metadata: { ...getRequestContext(req), endpoint: 'revoke_share', targetUserId },
+          });
         }
-        await recordAuditEvent(db, {
-          actorUserId: user.id,
-          actorEmail: user.email,
-          action: 'access_denied',
-          documentId: authz.document?.id ?? docId,
-          documentTitle: authz.document?.title ?? null,
-          metadata: { ...getRequestContext(req), endpoint: 'revoke_share', targetUserId },
-        });
-        res.status(403).json({ error: 'Only the document owner or an admin can revoke access' });
+        res.status(404).json({ error: 'Document not found' });
         return;
       }
 
@@ -251,7 +246,7 @@ export function createDocumentSharesRouter(db: DbAdapter): Router {
       });
 
       if (!revoked) {
-        res.status(404).json({ error: 'Active share not found for this user' });
+        res.status(404).json({ error: 'Document not found' });
         return;
       }
 
@@ -265,100 +260,18 @@ export function createDocumentSharesRouter(db: DbAdapter): Router {
 }
 
 /**
- * Authenticated share-token endpoints.
- * Proves G2: revoking a share immediately invalidates its share token too.
- * Proves G1: a stolen/guessed share token cannot be used by a different user.
+ * Authenticated share-token endpoints delegating to authorizeShareTokenAccess.
  */
 export function createShareTokenRouter(db: DbAdapter): Router {
   const router = Router();
   router.use(requireAuth);
 
-  async function resolveTokenAccess(
-    token: string,
-    userId: string,
-    requiredCapability: 'view' | 'download'
-  ) {
-    const row = await db.get<
-      ShareRow & {
-        doc_id: string;
-        doc_owner_id: string;
-        doc_title: string;
-        doc_original_filename: string;
-        doc_mime_type: string;
-        doc_size_bytes: number;
-        doc_sha256: string;
-        doc_created_at: string;
-        doc_deleted_at: string | null;
-        owner_email: string;
-        owner_name: string;
-      }
-    >(
-      `SELECT
-         s.*,
-         d.id AS doc_id,
-         d.owner_id AS doc_owner_id,
-         d.title AS doc_title,
-         d.original_filename AS doc_original_filename,
-         d.mime_type AS doc_mime_type,
-         d.size_bytes AS doc_size_bytes,
-         d.sha256 AS doc_sha256,
-         d.created_at AS doc_created_at,
-         d.deleted_at AS doc_deleted_at,
-         u.email AS owner_email,
-         u.name AS owner_name
-       FROM document_shares s
-       JOIN documents d ON d.id = s.document_id
-       JOIN users u ON u.id = d.owner_id
-       WHERE s.share_token = ?`,
-      [token]
-    );
-
-    if (!row || row.doc_deleted_at !== null) {
-      return { allowed: false as const, status: 404 as const };
-    }
-
-    const doc: DocumentWithOwnerRow = {
-      id: row.doc_id,
-      owner_id: row.doc_owner_id,
-      title: row.doc_title,
-      original_filename: row.doc_original_filename,
-      mime_type: row.doc_mime_type,
-      size_bytes: Number(row.doc_size_bytes),
-      sha256: row.doc_sha256,
-      created_at: row.doc_created_at,
-      deleted_at: row.doc_deleted_at,
-      owner_email: row.owner_email,
-      owner_name: row.owner_name,
-    };
-
-    if (row.revoked_at !== null) {
-      return { allowed: false as const, status: 403 as const, document: doc };
-    }
-
-    const isOwner = row.doc_owner_id === userId;
-    const isGrantee = row.grantee_user_id === userId;
-    if (!isOwner && !isGrantee) {
-      return { allowed: false as const, status: 403 as const, document: doc };
-    }
-
-    if (requiredCapability === 'download' && !isOwner && row.permission !== 'download') {
-      return { allowed: false as const, status: 403 as const, document: doc };
-    }
-
-    return {
-      allowed: true as const,
-      document: doc,
-      accessLevel: isOwner ? ('owner' as const) : row.permission,
-      shareId: row.id,
-    };
-  }
-
   router.get('/:token', async (req, res, next) => {
     try {
       const user = req.user!;
-      const result = await resolveTokenAccess(req.params.token!, user.id, 'view');
+      const result = await authorizeShareTokenAccess(db, user, req.params.token!, 'view');
       if (!result.allowed) {
-        if (result.status === 403 && result.document) {
+        if (result.document) {
           await recordAuditEvent(db, {
             actorUserId: user.id,
             actorEmail: user.email,
@@ -368,9 +281,7 @@ export function createShareTokenRouter(db: DbAdapter): Router {
             metadata: { ...getRequestContext(req), endpoint: 'share_token_metadata' },
           });
         }
-        res.status(result.status).json({
-          error: result.status === 404 ? 'Share link not found' : 'Access denied or revoked',
-        });
+        res.status(404).json({ error: 'Document not found' });
         return;
       }
 
@@ -386,9 +297,9 @@ export function createShareTokenRouter(db: DbAdapter): Router {
   router.get('/:token/view', async (req, res, next) => {
     try {
       const user = req.user!;
-      const result = await resolveTokenAccess(req.params.token!, user.id, 'view');
+      const result = await authorizeShareTokenAccess(db, user, req.params.token!, 'view');
       if (!result.allowed) {
-        if (result.status === 403 && result.document) {
+        if (result.document) {
           await recordAuditEvent(db, {
             actorUserId: user.id,
             actorEmail: user.email,
@@ -398,9 +309,7 @@ export function createShareTokenRouter(db: DbAdapter): Router {
             metadata: { ...getRequestContext(req), endpoint: 'share_token_view' },
           });
         }
-        res.status(result.status).json({
-          error: result.status === 404 ? 'Share link not found' : 'Access denied or revoked',
-        });
+        res.status(404).json({ error: 'Document not found' });
         return;
       }
 
@@ -409,7 +318,7 @@ export function createShareTokenRouter(db: DbAdapter): Router {
         [result.document.id]
       );
       if (!blob) {
-        res.status(404).json({ error: 'Document content not found' });
+        res.status(404).json({ error: 'Document not found' });
         return;
       }
 
@@ -437,9 +346,9 @@ export function createShareTokenRouter(db: DbAdapter): Router {
   router.get('/:token/download', async (req, res, next) => {
     try {
       const user = req.user!;
-      const result = await resolveTokenAccess(req.params.token!, user.id, 'download');
+      const result = await authorizeShareTokenAccess(db, user, req.params.token!, 'download');
       if (!result.allowed) {
-        if (result.status === 403 && result.document) {
+        if (result.document) {
           await recordAuditEvent(db, {
             actorUserId: user.id,
             actorEmail: user.email,
@@ -449,9 +358,11 @@ export function createShareTokenRouter(db: DbAdapter): Router {
             metadata: { ...getRequestContext(req), endpoint: 'share_token_download' },
           });
         }
-        res.status(result.status).json({
-          error: result.status === 404 ? 'Share link not found' : 'Download denied or access revoked',
-        });
+        if (result.status === 403) {
+          res.status(403).json({ error: 'Download permission denied' });
+          return;
+        }
+        res.status(404).json({ error: 'Document not found' });
         return;
       }
 
@@ -460,7 +371,7 @@ export function createShareTokenRouter(db: DbAdapter): Router {
         [result.document.id]
       );
       if (!blob) {
-        res.status(404).json({ error: 'Document content not found' });
+        res.status(404).json({ error: 'Document not found' });
         return;
       }
 

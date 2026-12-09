@@ -15,18 +15,23 @@ import {
   sha256Hex,
   verifyPassword,
 } from '../security/crypto.js';
+import { createAuthRateLimiter } from '../security/rateLimit.js';
 import { appendAuditEvent } from '../services/audit.js';
 
-const signupSchema = z.object({
-  email: z.string().trim().email().max(254),
-  name: z.string().trim().min(1).max(100),
-  password: z.string().min(8).max(128),
-});
+const signupSchema = z
+  .object({
+    email: z.string().trim().email().max(254),
+    name: z.string().trim().min(1).max(100),
+    password: z.string().min(8).max(128),
+  })
+  .strict();
 
-const loginSchema = z.object({
-  email: z.string().trim().email().max(254),
-  password: z.string().min(1).max(128),
-});
+const loginSchema = z
+  .object({
+    email: z.string().trim().email().max(254),
+    password: z.string().min(1).max(128),
+  })
+  .strict();
 
 // Precomputed scrypt hash for constant-time dummy check when user email does not exist
 const DUMMY_PASSWORD_HASH =
@@ -34,8 +39,12 @@ const DUMMY_PASSWORD_HASH =
 
 export function createAuthRouter(db: DbAdapter, config: AppConfig): Router {
   const router = Router();
+  const authLimiter = createAuthRateLimiter({
+    windowMs: config.authRateLimitWindowMs,
+    maxAttempts: config.authRateLimitMax,
+  });
 
-  router.post('/signup', async (req, res, next) => {
+  router.post('/signup', authLimiter, async (req, res, next) => {
     try {
       const parsed = signupSchema.safeParse(req.body);
       if (!parsed.success) {
@@ -66,7 +75,6 @@ export function createAuthRouter(db: DbAdapter, config: AppConfig): Router {
       const expiresIso = new Date(now.getTime() + config.sessionTtlHours * 3600 * 1000).toISOString();
 
       await db.transaction(async (tx) => {
-        // Security: role is ALWAYS hardcoded to 'user' on public signup
         await tx.run(
           `INSERT INTO users (id, email, name, password_hash, role, created_at)
            VALUES (?, ?, ?, ?, 'user', ?)`,
@@ -101,7 +109,7 @@ export function createAuthRouter(db: DbAdapter, config: AppConfig): Router {
     }
   });
 
-  router.post('/login', async (req, res, next) => {
+  router.post('/login', authLimiter, async (req, res, next) => {
     try {
       const parsed = loginSchema.safeParse(req.body);
       if (!parsed.success) {

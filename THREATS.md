@@ -1,86 +1,36 @@
 # TrustVault Threat Model (`THREATS.md`)
 
-This document enumerates the attack vectors considered while designing and implementing TrustVault, how each threat is blocked server-side, and which automated tests in [`tests/security.test.ts`](./tests/security.test.ts) prove the mitigation holds.
+This document maps the security threats evaluated for TrustVault to the server-side controls that neutralize them and the automated tests in [`tests/security.test.ts`](./tests/security.test.ts) that prove each defense works.
 
 ---
 
-## Summary Matrix
+## Threat → Mitigation → Proving Test Matrix
 
-| ID | Threat / Attack Vector | Guarantee | Primary Defense | Proving Test |
-|---|---|---|---|---|
-| T1 | Insecure Direct Object Reference (IDOR) / ID guessing | G1 | UUIDv4 IDs + `authorizeDocumentAccess` on every endpoint | `G1: enforces private-by-default and blocks all unauthorized access...` |
-| T2 | Unauthenticated or forged session access | G1 | Server-side opaque sessions (`sha256` token hash in DB), `HttpOnly` cookie, `requireAuth` | `prevents privilege escalation... and revokes sessions server-side` |
-| T3 | Post-revocation access via old URL, download link, or share token | G2 | Authoritative `revoked_at IS NULL` check per request + fresh token on re-share + `no-store` / no ETag | `G2: revocation immediately terminates direct ID access, download links, and share tokens` |
-| T4 | Share-token hijacking by another logged-in user | G1, G2 | Share tokens bound to `grantee_user_id` and verified against `req.user.id` | `G2: revocation immediately terminates...` (Charlie hijacking Bob's token) |
-| T5 | View-only user downloading or upgrading own permission | G3 | Distinct `/view` vs `/download` capability checks + owner-only `/shares` | `G3: enforces view vs download permission levels strictly on the server` |
-| T6 | Non-owner managing, sharing, revoking, or deleting someone else's file | G4 | `authorizeDocumentAccess(..., 'manage')` enforces `doc.owner_id === user.id \|\| user.role === 'admin'` | `G4: restricts share, revoke, delete, and document audit log to owner (or admin)` |
-| T7 | Privilege escalation via signup mass assignment | G1, G4 | Public `/api/auth/signup` ignores client `role` and hardcodes `'user'` | `prevents privilege escalation on signup...` |
-| T8 | Audit trail tampering, truncation, or gap creation | G5 | Hash-chained SHA-256 ledger (`prev_hash` -> `entry_hash`), serialized transactions, DB `BEFORE UPDATE`/`DELETE` triggers, `405` on mutations | `G5: records complete, exact-once, append-only hash-chained audit trail` |
-| T9 | Erasing audit history by deleting a document | G5 | Soft-delete metadata (`deleted_at`), hard-delete `document_blobs`, no `ON DELETE CASCADE` on `audit_logs` | `G4: restricts share, revoke, delete...` (`ownerAuditAfterDelete`) |
-| T10 | Stored XSS via uploaded `.html` / `.svg` / `.js` viewed inline | G1, G3 | Inline `/view` coerces active script MIME types to `text/plain; charset=utf-8` + `Content-Security-Policy: default-src 'none'; sandbox` + `X-Content-Type-Options: nosniff` | `neutralizes stored XSS on inline view...` |
-| T11 | Cross-Site Request Forgery (CSRF) | G1–G4 | `SameSite=Lax` cookie + `csrfOriginGuard` rejecting mismatched `Origin` headers on state mutations | `neutralizes stored XSS on inline view and blocks cross-origin state mutations` |
-| T12 | Path traversal via crafted upload filenames | G1 | Files stored in `document_blobs` DB table (never raw filesystem paths); `sanitizeFilename` strips path segments and control characters | `sanitizes traversal filenames, logs failed logins, and enforces admin-only global trail` |
+| Threat | Mitigation | Proving Test (`tests/security.test.ts`) |
+|---|---|---|
+| **IDOR / Forced Browsing** | 128-bit UUIDv4 document IDs + `authorizeDocumentAccess` invoked on every `/api/documents/:id/*`, `/api/shares/token/:token*`, and `/audit` route | `G1: returns identical 404 bodies for non-owner/non-shared/nonexistent/deleted...` |
+| **403 vs 404 Existence Leakage** | Non-owner, non-shared, nonexistent, and deleted documents all return the identical `404 { error: 'Document not found' }` body (`403` only when active `VIEW` user tries `/download`) | `G1: returns identical 404 bodies...` & `G2: revocation immediately terminates...` |
+| **Stale Links & Tokens After Revoke** | Every access queries `revoked_at IS NULL` in real time; no pre-signed URLs; re-sharing issues a brand-new `share_token` so old revoked tokens remain permanently dead | `G2: revocation immediately terminates direct IDs, download links, and share tokens, and keeps old token dead on re-share` |
+| **`view` → `download` Escalation** | Separate `/view` and `/download` capability checks in `authorizeDocumentAccess` & `authorizeShareTokenAccess`; `VIEW` user receives `403` on `/download` | `G3: enforces view vs download permission levels and prevents sharee self-escalation` |
+| **Sharee → Owner Actions** | `manage` and `audit` capabilities allow only `doc.owner_id === user.id \|\| user.role === 'admin'`; sharees at any level get `404` on `/shares` and `DELETE` | `G3: ...prevents sharee self-escalation` & `G4: enforces owner/admin permissions...` |
+| **HTTP / Proxy / ETag Caching** | `app.set('etag', false)`, `Cache-Control: no-store, no-cache, must-revalidate, private`, `Pragma: no-cache`, `Expires: 0` on all API & document responses | `G2` & `G3` + `sendDocumentContent` in `server/routes/documents.ts` |
+| **Mass Assignment** | `zod` `.strict()` schemas on `signup`, `login`, `grantShare`, and `upload` reject unexpected fields (`role`, `ownerId`) with `400`; `role` is hardcoded `'user'` on signup | `rejects mass assignment, enforces session expiry/tampering/logout, and sets security headers` |
+| **SQL Injection (SQLi)** | All queries across [`sqlite.ts`](./server/db/sqlite.ts) and [`postgres.ts`](./server/db/postgres.ts) use prepared/parameterized placeholders (`?` / `$N`), never string interpolation | Verified across all API queries + traversal/special-char tests |
+| **XSS via Filename, Title, or Served Files** | React escapes rendered text; `sanitizeFilename` strips unsafe characters; `/view` coerces HTML/SVG/JS/XML to `text/plain; charset=utf-8` + `Content-Security-Policy: default-src 'none'; sandbox` + `X-Content-Type-Options: nosniff` | `extras: enforces 413 cap, magic-byte MIME sniffing, traversal sanitization, XSS neutralization...` |
+| **Cross-Site Request Forgery (CSRF)** | `SameSite=Lax` cookies + `csrfGuard` requiring custom `X-Requested-With` header and matching `Origin` vs `Host` on all mutating `/api/*` routes | `extras: ...CSRF header, and rate limit` |
+| **Session Fixation / Theft / Replay** | Fresh 256-bit `crypto.randomBytes(32)` token issued on every login/signup, stored only as SHA-256 hash in `sessions`, `HttpOnly` + `Secure` (prod), checked for `expires_at` and `revoked_at`, rotated/revoked on logout | `rejects mass assignment, enforces session expiry/tampering/logout, and sets security headers` |
+| **Brute-Force Auth Attacks** | `createAuthRateLimiter` sliding-window limit per `(IP + email)` and aggregate `IP` on `/login` and `/signup` returning `429` + `scrypt` (`N=16384`) password hashing | `extras: ...and rate limit` |
+| **User Enumeration** | Login runs dummy `scrypt` check (`DUMMY_PASSWORD_HASH`) for unknown emails to equalize timing and returns generic `Invalid email or password`; document probes return uniform `404` | `server/routes/auth.ts` + `G1` |
+| **Audit Tampering (App & DB Level)** | `405 Method Not Allowed` on non-GET `/api/audit*`; `BEFORE UPDATE` / `BEFORE DELETE` (and Postgres `BEFORE TRUNCATE`) triggers; [`postgres-hardening.sql`](./server/db/postgres-hardening.sql) `REVOKE UPDATE, DELETE, TRUNCATE`; SHA-256 hash chain verified by `GET /api/audit/verify` | `G5: enforces exact-once logging, DB trigger immutability, tamper detection via /verify...` |
+| **Audit Race Conditions** | SQLite in-process async mutex + `BEGIN IMMEDIATE`; Postgres `pg_advisory_xact_lock(72839104)` serialize hash-chain appends | `G5: ...and 50 parallel writes` |
+| **TOCTOU (Time-of-Check to Time-of-Use)** | Mutations & audit writes share a single ACID transaction; `/view` and `/download` authorize and append audit entry synchronously before streaming bytes | `G2`, `G5` |
+| **Malicious / Oversized Upload** | 10 MB cap (`413`), magic-byte MIME sniffing (`sniffMimeType` overrides spoofed headers), DB blob storage outside any webroot, `X-Frame-Options: DENY` | `extras: enforces 413 cap, magic-byte MIME sniffing...` |
 
 ---
 
-## Detailed Threat Analysis & Mitigations
+## Honest Limitations
 
-### T1 — IDOR & URL / Document ID Guessing (G1)
-- **Attack:** An ordinary authenticated user guesses or enumerates a document UUID and directly requests `GET /api/documents/:id`, `GET /api/documents/:id/view`, `GET /api/documents/:id/download`, or `GET /api/audit/document/:id`.
-- **Mitigation:**
-  - Documents use 128-bit random UUIDv4 identifiers (`crypto.randomUUID()`), preventing sequential enumeration.
-  - Every route delegates to [`authorizeDocumentAccess`](./server/security/authz.ts), which queries `documents` (`deleted_at IS NULL`) and `document_shares` (`revoked_at IS NULL`) on the server for `req.user.id`.
-  - Newly uploaded documents have zero `document_shares` rows and are private by default.
-  - Unauthorized requests return `403 Forbidden` (without leaking document title, owner, or bytes) and record an `access_denied` audit event.
-
-### T2 — Session Hijacking, Forgery & Logout Replay (G1)
-- **Attack:** Forging client-side state, reading cookies via XSS, or replaying a captured session cookie after the user clicked "Sign Out".
-- **Mitigation:**
-  - Passwords are hashed using `crypto.scrypt` (`N=16384, r=8, p=1`) with a unique 16-byte random salt and verified with `crypto.timingSafeEqual` ([`server/security/crypto.ts`](./server/security/crypto.ts)).
-  - Unknown emails run a dummy scrypt verification to prevent timing-based user enumeration.
-  - Sessions use 256-bit random opaque tokens stored **only as SHA-256 digests** in the `sessions` table and delivered via `HttpOnly; SameSite=Lax; Path=/` cookies (`Secure` in production).
-  - `POST /api/auth/logout` sets `sessions.revoked_at` inside a transaction, immediately invalidating any replay of the old cookie.
-
-### T3 & T4 — Stale Access After Revocation & Share-Token Abuse (G1, G2)
-- **Attack:**
-  1. A user opens or saves a direct document URL (`/api/documents/:id/download`) or personal share link (`/api/shares/token/:token/download`) before revocation, then replays it immediately after the owner revokes access.
-  2. A browser or intermediary proxy serves a `304 Not Modified` or cached response after revocation.
-  3. Another user obtains Bob's `share_token` and attempts to open `/api/shares/token/:token`.
-  4. Owner revokes Bob, later re-shares with Bob, and Bob replays the *old* revoked share token.
-- **Mitigation:**
-  - TrustVault never issues pre-signed external URLs or stateless capability tokens with future expiry. Every request hits the server and checks `revoked_at IS NULL` in real time.
-  - `app.set('etag', false)` and `Cache-Control: no-store, no-cache, must-revalidate, private` on all `/api/*` and document responses prevent stale caching or `304` responses.
-  - Share-token routes ([`createShareTokenRouter`](./server/routes/shares.ts)) enforce authentication AND verify `row.grantee_user_id === req.user.id || row.doc_owner_id === req.user.id`.
-  - Re-sharing inserts a new `document_shares` row with a fresh random `share_token`, keeping previously revoked tokens permanently invalid.
-
-### T5 — View-Only Download Bypass & Self-Escalation (G3)
-- **Attack:** A user granted `view` access ignores the UI, calls `GET /api/documents/:id/download` or `GET /api/shares/token/:token/download` directly, or calls `POST /api/documents/:id/shares` to upgrade their own permission to `download`.
-- **Mitigation:**
-  - `authorizeDocumentAccess(db, user, docId, 'download')` explicitly checks `share.permission === 'download'` (returning `403` when `permission === 'view'`).
-  - `createShareTokenRouter` performs the same check on `/api/shares/token/:token/download`.
-  - All share management routes require `'manage'` capability (owner or admin only), blocking self-escalation and unauthorized re-sharing.
-
-### T6 & T7 — Non-Owner Destructive Actions & Signup Mass Assignment (G4)
-- **Attack:**
-  1. A colleague with `download` access attempts to share the document with someone else, revoke another user, delete the document, or read its audit trail.
-  2. An attacker sends `{ "role": "admin" }` in the `POST /api/auth/signup` JSON body.
-- **Mitigation:**
-  - `authorizeDocumentAccess(db, user, docId, 'manage')` allows only `doc.owner_id === user.id || user.role === 'admin'`.
-  - `POST /api/auth/signup` validates input with Zod (`signupSchema`) and hardcodes `role = 'user'` in the SQL `INSERT`. Admin accounts can only be seeded via server-side environment configuration (`ADMIN_EMAIL` / `ADMIN_PASSWORD`).
-
-### T8 & T9 — Audit Log Tampering, Gaps, Races, and Deletion (G5)
-- **Attack:**
-  1. Calling `PUT`, `PATCH`, or `DELETE` on `/api/audit` or `/api/audit/document/:id`.
-  2. Modifying or deleting rows directly in the database, or exploiting concurrent writes to fork the hash chain.
-  3. Deleting a document to erase the record that someone viewed or downloaded it.
-- **Mitigation:**
-  - **Application layer:** No edit/delete endpoints exist; any non-GET/HEAD request to `/api/audit*` returns `405 Method Not Allowed`.
-  - **Cryptographic hash chain:** Each row in `audit_logs` stores `prev_hash` (the previous row's `entry_hash`, starting from `0x00...00`) and `entry_hash = SHA256(canonical_json(row))`. [`verifyAuditChain`](./server/services/audit.ts) validates sequence continuity (`seq = 1..N` with zero gaps), `prev_hash` linkage, and `entry_hash` recomputation.
-  - **Serialized writes:** SQLite uses `BEGIN IMMEDIATE`; PostgreSQL uses `pg_advisory_xact_lock` so concurrent requests cannot fork the hash chain.
-  - **Database triggers:** Both SQLite and PostgreSQL schemas install `BEFORE UPDATE` and `BEFORE DELETE` triggers (`prevent_audit_update`, `prevent_audit_delete`) that abort any mutation at the database engine level.
-  - **Deletion retention:** Deleting a document permanently purges `document_blobs` (`DELETE FROM document_blobs`), revokes active shares, and sets `documents.deleted_at`, keeping the `audit_logs` history (including the `delete` event) intact.
-
-### T10, T11, T12 — Stored XSS, CSRF, and Path Traversal
-- **Stored XSS:** Uploading `.html` or `.svg` containing `<script>` and viewing it on the app origin could otherwise execute JavaScript and read the user's documents. TrustVault's [`sendDocumentContent`](./server/routes/documents.ts) coerces active script MIME types to `text/plain; charset=utf-8` on `/view`, sets `Content-Security-Policy: default-src 'none'; sandbox`, and sets `X-Content-Type-Options: nosniff`.
-- **CSRF:** Mutating endpoints check `Origin` against `Host` via [`csrfOriginGuard`](./server/security/auth.ts) in addition to `SameSite=Lax` session cookies.
-- **Path Traversal:** Uploaded bytes are stored in `document_blobs` (never written to paths derived from user input), and [`sanitizeFilename`](./server/routes/documents.ts) strips directory components and control/header-injection characters before constructing `Content-Disposition`.
+1. **Analog / Client-Side Capture on `VIEW` Access:** Once bytes are authorized and rendered on a `VIEW`-only user's screen, no web application can prevent OS screenshots, screen recording, or photographing the monitor. `VIEW` enforces server-side blocking of raw file download endpoints (`/download` → `403`) and removes download UI controls, not DRM over the user's display hardware.
+2. **Database Superuser / Host-Root Compromise:** Database triggers and `REVOKE` statements stop the application role and ordinary SQL queries from altering `audit_logs`, but a database superuser or host root user can drop triggers or overwrite raw storage. TrustVault mitigates silent tampering via the SHA-256 hash chain (`GET /api/audit/verify` detects the first altered or missing `seq`), though an attacker with full DB control who rewrites the *entire* chain from `#1` onward would require an external anchor (e.g., periodic off-box hash anchoring) to detect.
+3. **In-Memory Rate Limiter Scope:** `createAuthRateLimiter` tracks sliding windows per Node process. If TrustVault is scaled horizontally across multiple stateless replicas behind a load balancer, a shared store (e.g., Redis) or edge WAF rate limit should be added.
+4. **CSV & Audit Pagination Limits:** Admin audit export caps single-shot CSV responses at `5,000` rows (applying CSV formula-injection escaping for `=`, `+`, `-`, `@` prefixes).

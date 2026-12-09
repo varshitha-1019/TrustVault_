@@ -11,7 +11,7 @@ import { createAuditRouter } from './routes/audit.js';
 import { createAuthRouter } from './routes/auth.js';
 import { createDocumentsRouter } from './routes/documents.js';
 import { createDocumentSharesRouter, createShareTokenRouter } from './routes/shares.js';
-import { attachSession, csrfOriginGuard } from './security/auth.js';
+import { attachSession, csrfGuard } from './security/auth.js';
 import { hashPassword } from './security/crypto.js';
 import { appendAuditEvent } from './services/audit.js';
 
@@ -56,17 +56,30 @@ export function createApp(db: DbAdapter, config: AppConfig): express.Express {
         directives: {
           defaultSrc: ["'self'"],
           scriptSrc: ["'self'"],
-          styleSrc: ["'self'", "'unsafe-inline'"],
+          styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
+          fontSrc: ["'self'", 'https://fonts.gstatic.com'],
           imgSrc: ["'self'", 'blob:', 'data:'],
           frameSrc: ["'self'", 'blob:'],
           objectSrc: ["'self'", 'blob:'],
           connectSrc: ["'self'"],
-          frameAncestors: ["'self'"],
+          frameAncestors: ["'none'"],
         },
       },
-      frameguard: { action: 'sameorigin' },
+      frameguard: { action: 'deny' },
+      referrerPolicy: { policy: 'no-referrer' },
+      hsts: config.isProduction
+        ? { maxAge: 31536000, includeSubDomains: true }
+        : false,
     })
   );
+
+  app.use((_req, res, next) => {
+    res.setHeader(
+      'Permissions-Policy',
+      'camera=(), microphone=(), geolocation=(), payment=(), usb=()'
+    );
+    next();
+  });
 
   app.use(express.json({ limit: '1mb' }));
   app.use(cookieParser());
@@ -78,7 +91,7 @@ export function createApp(db: DbAdapter, config: AppConfig): express.Express {
     next();
   });
 
-  app.use('/api', csrfOriginGuard);
+  app.use('/api', csrfGuard);
   app.use('/api', attachSession(db));
 
   app.get('/api/health', async (_req, res, next) => {

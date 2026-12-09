@@ -14,6 +14,7 @@ function toSqlParams(params: unknown[] = []): SQLInputValue[] {
 export class SqliteAdapter implements DbAdapter {
   public readonly dialect = 'sqlite' as const;
   private db: DatabaseSync;
+  private txTail: Promise<void> = Promise.resolve();
 
   constructor(private readonly dbPath: string) {
     if (dbPath !== ':memory:') {
@@ -140,7 +141,15 @@ export class SqliteAdapter implements DbAdapter {
   }
 
   async transaction<T>(fn: (tx: DbQueryExecutor) => Promise<T>): Promise<T> {
-    // BEGIN IMMEDIATE serializes writers so the audit hash chain cannot fork under concurrency
+    // Serialize async callers in-process on this single SQLite connection,
+    // while BEGIN IMMEDIATE protects against multi-connection writers.
+    let release!: () => void;
+    const prev = this.txTail;
+    this.txTail = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+
+    await prev;
     this.db.exec('BEGIN IMMEDIATE');
     try {
       const result = await fn(this);
@@ -153,7 +162,16 @@ export class SqliteAdapter implements DbAdapter {
         // Ignore rollback failure if already rolled back
       }
       throw err;
+    } finally {
+      release();
     }
+  }
+
+  /**
+   * Test-only helper to run DDL/DML directly (e.g., dropping trigger to simulate DB tampering).
+   */
+  execRaw(sql: string): void {
+    this.db.exec(sql);
   }
 
   async close(): Promise<void> {

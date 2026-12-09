@@ -8,6 +8,9 @@
     "build": "npm run build:client && npm run build:server",
     "build:client": "vite build",
     "build:server": "tsc -p tsconfig.server.json",
+    "migrate": "node dist/server/migrate.js",
+    "seed": "node dist/server/seed.js",
+    "seed:dev": "tsx server/seed.ts",
     "start": "node dist/server/index.js",
     "test": "vitest run",
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.server.json"
@@ -15,9 +18,11 @@
   "dependencies": {
     "cookie-parser": "^1.4.7",
     "express": "^4.21.2",
+    "framer-motion": "^15.0.2",
     "helmet": "^8.1.0",
     "multer": "^2.5.0",
     "pg": "^8.13.1",
+    "sonner": "^2.0.8",
     "zod": "^3.24.2"
   },
   "devDependencies": {
@@ -33,6 +38,7 @@
     "@vitejs/plugin-react": "^4.3.4",
     "concurrently": "^9.1.2",
     "lucide-react": "^0.479.0",
+    "playwright-core": "^1.65.2",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "supertest": "^7.0.0",
