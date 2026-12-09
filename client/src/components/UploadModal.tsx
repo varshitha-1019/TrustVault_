@@ -1,5 +1,6 @@
 import { useState, type DragEvent, type FormEvent } from 'react';
-import { Upload, X, FileLock2, CheckCircle2 } from 'lucide-react';
+import { motion } from 'framer-motion';
+import { CheckCircle2, FileLock2, Upload, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { api, ApiError } from '../api';
 import type { OwnedDocument } from '../types';
@@ -71,7 +72,7 @@ export function UploadModal({
 
     setError(null);
     setUploading(true);
-    setProgress(5);
+    setProgress(8);
     try {
       await api.uploadDocument(file, title, (pct) => setProgress(pct));
       toast.success(`"${title.trim() || file.name}" stored privately in your vault`);
@@ -90,9 +91,9 @@ export function UploadModal({
 
   return (
     <FocusDialog onClose={onClose} labelledBy="upload-dialog-title" maxWidthClass="max-w-lg">
-      <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200 dark:border-white/10">
+      <div className="flex items-center justify-between px-5 sm:px-6 py-4 border-b border-[var(--border-subtle)]">
         <div className="flex items-center gap-2.5">
-          <FileLock2 className="w-5 h-5 text-indigo-500 dark:text-cyan-400" />
+          <FileLock2 className="w-5 h-5 text-indigo-600 dark:text-cyan-400" />
           <h2 id="upload-dialog-title" className="text-base font-semibold">
             Upload Confidential File
           </h2>
@@ -101,14 +102,14 @@ export function UploadModal({
           type="button"
           onClick={onClose}
           aria-label="Close upload dialog"
-          className="min-h-11 min-w-11 inline-flex items-center justify-center rounded-xl text-slate-500 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-white/10 cursor-pointer"
+          className="min-h-11 min-w-11 inline-flex items-center justify-center rounded-xl text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-2)] cursor-pointer"
         >
           <X className="w-4 h-4" />
         </button>
       </div>
 
-      <form onSubmit={handleSubmit} className="p-6 space-y-4">
-        <div className="p-3 rounded-xl bg-indigo-500/10 border border-indigo-500/20 text-xs text-indigo-700 dark:text-indigo-300">
+      <form onSubmit={handleSubmit} className="p-5 sm:p-6 space-y-4">
+        <div className="p-3 rounded-xl bg-indigo-500/10 border border-indigo-500/25 text-xs text-indigo-700 dark:text-indigo-200">
           Private by default. Magic-byte MIME verification runs on the server (10 MB max).
         </div>
 
@@ -122,8 +123,8 @@ export function UploadModal({
           onDrop={handleDrop}
           className={`flex flex-col items-center justify-center border-2 border-dashed rounded-2xl p-6 cursor-pointer transition ${
             dragging
-              ? 'border-cyan-400 bg-cyan-500/10'
-              : 'border-slate-300 dark:border-white/15 bg-slate-50 dark:bg-black/30 hover:border-indigo-400'
+              ? 'border-cyan-500 bg-cyan-500/10'
+              : 'border-[var(--border-strong)] bg-[var(--surface-2)] hover:border-indigo-500'
           }`}
         >
           {uploading ? (
@@ -135,7 +136,7 @@ export function UploadModal({
                   r={radius}
                   strokeWidth="5"
                   fill="none"
-                  className="stroke-slate-200 dark:stroke-white/10"
+                  className="stroke-slate-300 dark:stroke-white/15"
                 />
                 <circle
                   cx="32"
@@ -146,23 +147,25 @@ export function UploadModal({
                   strokeLinecap="round"
                   strokeDasharray={circumference}
                   strokeDashoffset={dashOffset}
-                  className="stroke-cyan-400 transition-all duration-150"
+                  className="stroke-cyan-500 transition-all duration-150"
                 />
               </svg>
-              <span className="text-sm font-mono font-semibold text-cyan-400">{progress}%</span>
+              <span className="text-sm font-mono font-semibold text-cyan-600 dark:text-cyan-400">
+                {progress}%
+              </span>
             </div>
           ) : (
             <>
-              <div className="w-11 h-11 rounded-xl bg-indigo-500/15 flex items-center justify-center mb-2 text-indigo-500 dark:text-cyan-400">
+              <div className="w-11 h-11 rounded-xl bg-indigo-500/15 flex items-center justify-center mb-2 text-indigo-600 dark:text-cyan-400">
                 {file ? <CheckCircle2 className="w-6 h-6" /> : <Upload className="w-5 h-5" />}
               </div>
               <span className="text-sm font-medium text-center break-all">
                 {file ? file.name : 'Drag & drop a file here, or click to browse'}
               </span>
-              <span className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+              <span className="text-xs text-[var(--text-muted)] text-center mt-1">
                 {file
                   ? `${(file.size / 1024).toFixed(1)} KB • ${file.type || 'sniffed on server'}`
-                  : 'PDF, images, text, Markdown, JSON, Office docs up to 10 MB'}
+                  : 'PDF, PNG/JPEG/WebP, TXT/MD/JSON/CSV, Office docs • Max 10 MB'}
               </span>
             </>
           )}
@@ -176,7 +179,7 @@ export function UploadModal({
 
         <div>
           <label
-            className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
+            className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5"
             htmlFor="vault-upload-title"
           >
             Display Title
@@ -187,14 +190,15 @@ export function UploadModal({
             value={title}
             onChange={(e) => setTitle(e.target.value)}
             placeholder="e.g. Q4 Compensation Architecture"
-            className="w-full min-h-11 px-3.5 py-2 rounded-xl bg-white dark:bg-black/40 border border-slate-300 dark:border-white/10 text-sm"
+            className="w-full min-h-11 px-3.5 py-2 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-strong)] text-sm text-[var(--text-primary)]"
           />
         </div>
 
         {error && (
           <div
             role="alert"
-            className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-xs text-rose-600 dark:text-rose-300"
+            aria-live="polite"
+            className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/35 text-xs text-rose-700 dark:text-rose-200 font-medium"
           >
             {error}
           </div>
@@ -204,17 +208,18 @@ export function UploadModal({
           <button
             type="button"
             onClick={onClose}
-            className="min-h-11 px-4 py-2 rounded-xl border border-slate-300 dark:border-white/10 text-sm hover:bg-slate-100 dark:hover:bg-white/5 cursor-pointer"
+            className="min-h-11 px-4 py-2 rounded-xl border border-[var(--border-strong)] text-sm hover:bg-[var(--surface-2)] cursor-pointer"
           >
             Cancel
           </button>
-          <button
+          <motion.button
+            whileTap={{ scale: 0.98 }}
             type="submit"
             disabled={uploading || !file}
             className="min-h-11 px-5 py-2 rounded-xl bg-gradient-to-r from-indigo-600 via-violet-600 to-cyan-600 hover:brightness-110 disabled:opacity-50 text-white text-sm font-medium cursor-pointer"
           >
             {uploading ? 'Uploading...' : 'Upload to Vault'}
-          </button>
+          </motion.button>
         </div>
       </form>
     </FocusDialog>

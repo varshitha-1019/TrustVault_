@@ -27,9 +27,17 @@ Open `http://localhost:3000`. Locally (when `NODE_ENV` is not `production`), Tru
 npm run dev          # Vite + tsx watch
 npm run typecheck    # TypeScript check (client + server)
 npm test             # Security integration suite (SQLite)
-docker compose up -d && npm run test:pg   # Full parity suite on Postgres 16
+npm run test:pg      # Full parity suite on PostgreSQL (auto-starts embedded-postgres, or uses DATABASE_URL)
 npm run build        # Production client + server build
 ```
+
+## UI & Security Previews
+
+![TrustVault Landing & Five Guarantees](./docs/screenshots/landing-dark-1440.png)
+
+![TrustVault Vault Dashboard](./docs/screenshots/dashboard-dark-1440.png)
+
+![TrustVault Hash-Chained Audit Trail](./docs/screenshots/audit-dark-1440.png)
 
 ## Demo Accounts (after `npm run seed`)
 

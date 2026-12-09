@@ -1,4 +1,5 @@
 import { useEffect, useRef, type ReactNode } from 'react';
+import { motion } from 'framer-motion';
 
 interface FocusDialogProps {
   open?: boolean;
@@ -31,7 +32,6 @@ export function FocusDialog({
       );
     };
 
-    // Move focus into dialog on open
     const focusables = getFocusable();
     if (focusables[0]) {
       focusables[0].focus();
@@ -71,21 +71,28 @@ export function FocusDialog({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-md p-3 sm:p-4"
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/70 backdrop-blur-md p-0 sm:p-4"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div
+      <motion.div
         ref={containerRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby={labelledBy}
         tabIndex={-1}
-        className={`w-full ${maxWidthClass} max-h-[90vh] overflow-y-auto rounded-2xl border border-slate-200 dark:border-white/10 bg-white/95 dark:bg-[#11131C]/95 backdrop-blur-xl shadow-2xl`}
+        initial={{ opacity: 0, y: 24, scale: 0.98 }}
+        animate={{ opacity: 1, y: 0, scale: 1 }}
+        exit={{ opacity: 0, y: 16, scale: 0.98 }}
+        transition={{ type: 'spring', stiffness: 360, damping: 30 }}
+        className={`w-full ${maxWidthClass} max-h-[92dvh] sm:max-h-[90vh] overflow-y-auto rounded-t-3xl sm:rounded-2xl vault-glass pb-[env(safe-area-inset-bottom)]`}
       >
+        <div className="sm:hidden flex justify-center pt-2.5 pb-1" aria-hidden="true">
+          <div className="w-10 h-1 rounded-full bg-slate-400/50" />
+        </div>
         {children}
-      </div>
+      </motion.div>
     </div>
   );
 }

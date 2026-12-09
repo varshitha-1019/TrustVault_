@@ -27,6 +27,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@axe-core/playwright": "^4.14.1",
     "@tailwindcss/vite": "^4.0.14",
     "@types/cookie-parser": "^1.4.8",
     "@types/express": "^5.0.0",
@@ -38,6 +39,7 @@
     "@types/supertest": "^6.0.2",
     "@vitejs/plugin-react": "^4.3.4",
     "concurrently": "^9.1.2",
+    "embedded-postgres": "^19.0.0-beta.20",
     "lucide-react": "^0.479.0",
     "playwright-core": "^1.65.2",
     "react": "^19.0.0",

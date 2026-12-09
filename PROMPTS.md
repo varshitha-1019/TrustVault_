@@ -62,6 +62,11 @@ This log documents key design checkpoints, real mistakes or gaps caught during A
 - **Why it was wrong:** Invoking `.cmd` shims via `spawnSync` fails cross-platform on modern Node.js.
 - **What we did:** Updated `scripts/run-pg-tests.mjs` to invoke `process.execPath` directly on `node_modules/vitest/vitest.mjs` and surface `result.error`.
 
+## 12. WCAG `label-content-name-mismatch` Caught by `axe-core` on Sidebar Nav Buttons
+- **What happened:** `@axe-core/playwright` flagged a serious `label-content-name-mismatch` violation on the sidebar navigation buttons (`My Documents`, `Shared With Me`) in `client/src/App.tsx`.
+- **Why it was wrong:** The buttons had `aria-label={item.label}` while also rendering visible text plus a numeric count pill (`"My Documents 1"`), causing the `aria-label` to omit part of the visible content.
+- **What we did:** Replaced `aria-label` + `hidden lg:inline` with `sr-only lg:not-sr-only` on the label span and `aria-hidden="true"` on the decorative count badge, achieving 0 serious/critical `axe-core` violations across all tested screens and themes.
+
 ---
 
 ## MY OWN NOTES

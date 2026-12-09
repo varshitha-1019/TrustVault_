@@ -2,6 +2,8 @@
 
 TrustVault requires **PostgreSQL** (`DATABASE_URL`), **`APP_ORIGIN`**, **`ADMIN_EMAIL`**, and a strong **`ADMIN_PASSWORD`** (`>= 12` characters with mixed classes) whenever `NODE_ENV=production`. Startup will refuse to boot if any of these are missing or weak.
 
+> **Local PostgreSQL Parity Check:** Run `npm run test:pg` (starts `embedded-postgres` automatically when `DATABASE_URL` is unset, or tests directly against a Neon/Docker `DATABASE_URL`).
+
 ---
 
 ## Option 1: Render + Free Managed PostgreSQL (Recommended)

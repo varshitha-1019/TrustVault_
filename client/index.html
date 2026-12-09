@@ -2,8 +2,21 @@
 <html lang="en" class="dark">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title>TrustVault — Zero-Trust Confidential Document Sharing</title>
+    <meta
+      name="description"
+      content="Confidential document sharing with server-enforced access control, instant revocation, and a tamper-evident SHA-256 audit trail."
+    />
+    <meta name="theme-color" content="#0A0B10" />
+    <meta property="og:title" content="TrustVault — Zero-Trust Confidential Document Sharing" />
+    <meta
+      property="og:description"
+      content="Private by default, server-enforced VIEW/DOWNLOAD levels, instant revocation, and immutable hash-chained audit logs."
+    />
+    <meta property="og:type" content="website" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <script src="/theme-init.js"></script>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
@@ -11,7 +24,7 @@
       rel="stylesheet"
     />
   </head>
-  <body class="antialiased selection:bg-indigo-500/30 selection:text-indigo-200">
+  <body class="antialiased">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
