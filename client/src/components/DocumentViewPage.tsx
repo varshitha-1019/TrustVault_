@@ -122,11 +122,14 @@ export function DocumentViewPage({
       <motion.div
         initial={{ opacity: 0, y: 12 }}
         animate={{ opacity: 1, y: 0 }}
-        className="rounded-2xl vault-glass border-rose-500/30 p-8 sm:p-10 text-center space-y-4"
+        className="rounded-2xl vault-glass border-rose-500/35 p-8 sm:p-10 text-center space-y-4"
       >
-        <div className="w-14 h-14 rounded-2xl bg-rose-500/15 border border-rose-500/35 flex items-center justify-center mx-auto text-rose-600 dark:text-rose-300">
-          <ShieldAlert className="w-7 h-7" />
+        <div className="w-16 h-16 rounded-2xl bg-rose-500/15 border border-rose-500/35 flex items-center justify-center mx-auto text-rose-600 dark:text-rose-300">
+          <ShieldAlert className="w-8 h-8" />
         </div>
+        <span className="inline-flex px-2.5 py-0.5 rounded-full font-mono text-xs font-semibold bg-rose-500/15 text-rose-700 dark:text-rose-200 border border-rose-500/30">
+          404 • ACCESS REMOVED OR UNAVAILABLE
+        </span>
         <h2 className="text-xl font-semibold">Access removed or document unavailable</h2>
         <p className="text-sm text-[var(--text-muted)] max-w-md mx-auto">
           {errorMsg ||

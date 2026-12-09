@@ -67,6 +67,11 @@ This log documents key design checkpoints, real mistakes or gaps caught during A
 - **Why it was wrong:** The buttons had `aria-label={item.label}` while also rendering visible text plus a numeric count pill (`"My Documents 1"`), causing the `aria-label` to omit part of the visible content.
 - **What we did:** Replaced `aria-label` + `hidden lg:inline` with `sr-only lg:not-sr-only` on the label span and `aria-hidden="true"` on the decorative count badge, achieving 0 serious/critical `axe-core` violations across all tested screens and themes.
 
+## 13. Sonner `richColors` Light-Mode Success Toast Failed WCAG AA Contrast (`4.25:1`)
+- **What happened:** When `axe-core` audited the light-mode dashboard while a success toast was visible, it flagged `color-contrast` (`#008a2e` on `#ecfdf3` = `4.25:1 < 4.5:1`) on `div[data-title]` inside Sonner's default `richColors` success toast.
+- **Why it was wrong:** Default library `richColors` styling in light mode was slightly below WCAG 2.1 AA contrast for 13px body text.
+- **What we did:** Added explicit `toastOptions.classNames` (`!bg-emerald-50 !text-emerald-900` in light mode, `!bg-emerald-950 !text-emerald-100` in dark mode) in `client/src/App.tsx`, bringing contrast well above `7:1` in both themes.
+
 ---
 
 ## MY OWN NOTES

@@ -155,19 +155,30 @@ export function AuthScreen({ onAuthenticated, theme, onToggleTheme }: AuthScreen
         >
           {/* Aurora confined to hero only */}
           <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden -z-10">
-            <div className="aurora-blob absolute -top-24 -left-16 w-72 h-72 rounded-full bg-indigo-600/20 blur-[90px]" />
-            <div className="aurora-blob absolute top-1/3 right-0 w-64 h-64 rounded-full bg-cyan-500/15 blur-[90px]" />
+            <div className="aurora-blob absolute -top-28 -left-20 w-80 h-80 rounded-full bg-indigo-600/25 blur-[100px]" />
+            <div className="aurora-blob absolute top-1/4 left-1/3 w-72 h-72 rounded-full bg-violet-600/20 blur-[100px]" />
+            <div className="aurora-blob absolute bottom-0 right-0 w-72 h-72 rounded-full bg-cyan-500/20 blur-[100px]" />
           </div>
 
-          <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full border border-indigo-500/25 bg-indigo-500/10 text-xs font-medium text-indigo-700 dark:text-indigo-200">
-            <motion.span
-              animate={{ rotate: [0, -8, 8, 0] }}
-              transition={{ duration: 3, repeat: Infinity, repeatDelay: 4 }}
-              className="inline-flex"
-            >
-              <Lock className="w-3.5 h-3.5" />
-            </motion.span>
-            Server-Enforced Access &amp; Hash-Chained Audit
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="relative inline-flex items-center justify-center w-11 h-11 rounded-2xl bg-gradient-to-br from-indigo-500/25 via-violet-500/20 to-cyan-500/25 border border-indigo-400/35 shadow-lg">
+              <motion.span
+                aria-hidden="true"
+                animate={{ scale: [1, 1.12, 1], opacity: [0.45, 0.85, 0.45] }}
+                transition={{ duration: 3.2, repeat: Infinity, ease: 'easeInOut' }}
+                className="absolute inset-0 rounded-2xl border border-cyan-400/40"
+              />
+              <motion.span
+                animate={{ rotate: [0, -6, 6, 0] }}
+                transition={{ duration: 3.5, repeat: Infinity, repeatDelay: 3 }}
+                className="inline-flex text-indigo-600 dark:text-cyan-300"
+              >
+                <Lock className="w-5 h-5" />
+              </motion.span>
+            </div>
+            <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full border border-indigo-500/30 bg-indigo-500/10 text-xs font-medium text-indigo-800 dark:text-indigo-200">
+              <span>Zero-Trust Server Enforcement &amp; Hash-Chained Audit</span>
+            </div>
           </div>
 
           <h1 className="font-bold tracking-tight leading-[1.08]" style={{ fontSize: 'var(--text-hero)' }}>
@@ -193,7 +204,7 @@ export function AuthScreen({ onAuthenticated, theme, onToggleTheme }: AuthScreen
                   initial={{ opacity: 0, y: 10 }}
                   animate={{ opacity: 1, y: 0 }}
                   transition={{ duration: 0.3, delay: 0.05 * idx }}
-                  className={`p-3.5 rounded-2xl vault-glass ${idx === 4 ? 'sm:col-span-2' : ''}`}
+                  className={`p-3.5 rounded-2xl vault-glass hover:border-indigo-500/35 transition ${idx === 4 ? 'sm:col-span-2' : ''}`}
                 >
                   <div className="flex items-start gap-3">
                     <div className="w-8 h-8 rounded-lg bg-indigo-500/15 border border-indigo-500/25 flex items-center justify-center shrink-0 text-indigo-600 dark:text-cyan-400">

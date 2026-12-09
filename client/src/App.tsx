@@ -77,6 +77,38 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
+function VaultEmptyIllustration() {
+  return (
+    <svg
+      viewBox="0 0 120 96"
+      fill="none"
+      className="w-28 h-24 mx-auto"
+      aria-hidden="true"
+    >
+      <rect x="14" y="18" width="92" height="64" rx="14" className="fill-indigo-500/10 stroke-indigo-500/35" strokeWidth="2" />
+      <rect x="26" y="30" width="68" height="40" rx="8" className="fill-[var(--bg-elevated)] stroke-[var(--border-strong)]" strokeWidth="1.5" />
+      <circle cx="60" cy="50" r="11" className="fill-indigo-500/15 stroke-cyan-500" strokeWidth="2" />
+      <path d="M56 50L59 53L65 47" className="stroke-cyan-500" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+function SharedEmptyIllustration() {
+  return (
+    <svg
+      viewBox="0 0 120 96"
+      fill="none"
+      className="w-28 h-24 mx-auto"
+      aria-hidden="true"
+    >
+      <circle cx="42" cy="46" r="18" className="fill-indigo-500/10 stroke-indigo-500/35" strokeWidth="2" />
+      <circle cx="78" cy="46" r="18" className="fill-cyan-500/10 stroke-cyan-500/35" strokeWidth="2" />
+      <path d="M52 46H68" className="stroke-violet-500" strokeWidth="2.5" strokeLinecap="round" strokeDasharray="3 3" />
+      <circle cx="60" cy="46" r="5" className="fill-violet-500" />
+    </svg>
+  );
+}
+
 function RouteFallback() {
   return (
     <div className="space-y-4 py-4" role="status" aria-label="Loading view">
@@ -337,7 +369,15 @@ export function App() {
         position="bottom-right"
         richColors
         theme={theme}
-        mobileOffset={{ bottom: '84px', right: '16px', left: '16px' }}
+        mobileOffset={{ bottom: '148px', right: '16px', left: '16px' }}
+        toastOptions={{
+          classNames: {
+            success:
+              '!bg-emerald-50 !text-emerald-900 !border-emerald-300 dark:!bg-emerald-950 dark:!text-emerald-100 dark:!border-emerald-700',
+            error:
+              '!bg-rose-50 !text-rose-900 !border-rose-300 dark:!bg-rose-950 dark:!text-rose-100 dark:!border-rose-700',
+          },
+        }}
       />
       {!authChecked ? (
         <div className="min-h-[100dvh] flex items-center justify-center bg-[var(--bg-base)] text-sm text-[var(--text-muted)]">
@@ -656,9 +696,7 @@ export function App() {
                     ) : route.kind === 'owned' ? (
                       filteredOwned.length === 0 ? (
                         <div className="rounded-2xl border border-dashed border-[var(--border-strong)] vault-glass p-10 text-center space-y-3">
-                          <div className="w-14 h-14 rounded-2xl bg-indigo-500/15 border border-indigo-500/30 flex items-center justify-center mx-auto text-indigo-600 dark:text-cyan-400">
-                            <FolderLock className="w-7 h-7" />
-                          </div>
+                          <VaultEmptyIllustration />
                           <h2 className="text-base font-semibold">
                             {searchQuery || filterChip !== 'all'
                               ? 'No matching documents'
@@ -687,38 +725,38 @@ export function App() {
                               <table className="w-full text-left border-collapse">
                                 <thead>
                                   <tr className="border-b border-[var(--border-subtle)] bg-[var(--surface-2)] text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                                    <th className="py-3 px-4">
+                                    <th className="py-2 px-4">
                                       <button
                                         type="button"
                                         onClick={() => toggleSort('title')}
-                                        className="min-h-9 inline-flex items-center gap-1.5 cursor-pointer hover:text-[var(--text-primary)]"
+                                        className="min-h-11 inline-flex items-center gap-1.5 cursor-pointer hover:text-[var(--text-primary)]"
                                       >
                                         Document {renderSortIcon('title')}
                                       </button>
                                     </th>
-                                    <th className="py-3 px-4">
+                                    <th className="py-2 px-4">
                                       <button
                                         type="button"
                                         onClick={() => toggleSort('size')}
-                                        className="min-h-9 inline-flex items-center gap-1.5 cursor-pointer hover:text-[var(--text-primary)]"
+                                        className="min-h-11 inline-flex items-center gap-1.5 cursor-pointer hover:text-[var(--text-primary)]"
                                       >
                                         Size {renderSortIcon('size')}
                                       </button>
                                     </th>
-                                    <th className="py-3 px-4">
+                                    <th className="py-2 px-4">
                                       <button
                                         type="button"
                                         onClick={() => toggleSort('access')}
-                                        className="min-h-9 inline-flex items-center gap-1.5 cursor-pointer hover:text-[var(--text-primary)]"
+                                        className="min-h-11 inline-flex items-center gap-1.5 cursor-pointer hover:text-[var(--text-primary)]"
                                       >
                                         Access {renderSortIcon('access')}
                                       </button>
                                     </th>
-                                    <th className="py-3 px-4">
+                                    <th className="py-2 px-4">
                                       <button
                                         type="button"
                                         onClick={() => toggleSort('date')}
-                                        className="min-h-9 inline-flex items-center gap-1.5 cursor-pointer hover:text-[var(--text-primary)]"
+                                        className="min-h-11 inline-flex items-center gap-1.5 cursor-pointer hover:text-[var(--text-primary)]"
                                       >
                                         Uploaded {renderSortIcon('date')}
                                       </button>
@@ -884,7 +922,7 @@ export function App() {
                       )
                     ) : filteredShared.length === 0 ? (
                       <div className="rounded-2xl border border-dashed border-[var(--border-strong)] vault-glass p-10 text-center space-y-2">
-                        <Users className="w-10 h-10 text-[var(--text-muted)] mx-auto" />
+                        <SharedEmptyIllustration />
                         <h2 className="text-base font-semibold">Nothing shared with you</h2>
                         <p className="text-xs text-[var(--text-muted)]">
                           Documents shared with {user.email} appear here immediately.
@@ -1000,15 +1038,20 @@ export function App() {
                   >
                     {user.role !== 'admin' ? (
                       <div className="rounded-2xl vault-glass border-rose-500/35 p-8 sm:p-10 text-center space-y-3">
-                        <ShieldAlert className="w-12 h-12 text-rose-600 dark:text-rose-400 mx-auto" />
-                        <h2 className="text-xl font-semibold">403 — Admin Access Required</h2>
-                        <p className="text-sm text-[var(--text-muted)]">
+                        <div className="w-14 h-14 rounded-2xl bg-rose-500/15 border border-rose-500/35 flex items-center justify-center mx-auto text-rose-600 dark:text-rose-300">
+                          <ShieldAlert className="w-7 h-7" />
+                        </div>
+                        <span className="inline-flex px-2.5 py-0.5 rounded-full font-mono text-xs font-semibold bg-rose-500/15 text-rose-700 dark:text-rose-200 border border-rose-500/30">
+                          403 • FORBIDDEN
+                        </span>
+                        <h2 className="text-xl font-semibold">Admin Access Required</h2>
+                        <p className="text-sm text-[var(--text-muted)] max-w-md mx-auto">
                           Only administrators can inspect the global system-wide audit ledger.
                         </p>
                         <button
                           type="button"
                           onClick={() => navigate('/')}
-                          className="min-h-11 px-4 py-2 rounded-xl bg-indigo-600 text-white text-sm font-medium cursor-pointer"
+                          className="min-h-11 px-5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-medium cursor-pointer"
                         >
                           Return to My Documents
                         </button>
@@ -1064,15 +1107,20 @@ export function App() {
 
                 {route.kind === 'notFound' && (
                   <div className="rounded-2xl vault-glass p-8 sm:p-10 text-center space-y-3">
-                    <Menu className="w-10 h-10 text-[var(--text-muted)] mx-auto" />
-                    <h2 className="text-xl font-semibold">404 — Page Not Found</h2>
-                    <p className="text-sm text-[var(--text-muted)]">
+                    <div className="w-14 h-14 rounded-2xl bg-indigo-500/15 border border-indigo-500/30 flex items-center justify-center mx-auto text-indigo-600 dark:text-cyan-300">
+                      <Menu className="w-7 h-7" />
+                    </div>
+                    <span className="inline-flex px-2.5 py-0.5 rounded-full font-mono text-xs font-semibold bg-indigo-500/15 text-indigo-700 dark:text-indigo-200 border border-indigo-500/30">
+                      404 • NOT FOUND
+                    </span>
+                    <h2 className="text-xl font-semibold">Page Not Found</h2>
+                    <p className="text-sm text-[var(--text-muted)] max-w-md mx-auto">
                       The requested vault route does not exist.
                     </p>
                     <button
                       type="button"
                       onClick={() => navigate('/')}
-                      className="min-h-11 px-4 py-2 rounded-xl bg-indigo-600 text-white text-sm font-medium cursor-pointer"
+                      className="min-h-11 px-5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-medium cursor-pointer"
                     >
                       Go Home
                     </button>

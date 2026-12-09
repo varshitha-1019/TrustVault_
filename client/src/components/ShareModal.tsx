@@ -177,7 +177,7 @@ export function ShareModal({ document, onClose, onChanged }: ShareModalProps) {
                     role="radio"
                     aria-checked={selected}
                     onClick={() => setPermission(level)}
-                    className={`min-h-9 px-3 rounded-lg text-xs font-medium inline-flex items-center justify-center gap-1.5 transition cursor-pointer ${
+                    className={`min-h-11 px-3.5 rounded-lg text-xs font-medium inline-flex items-center justify-center gap-1.5 transition cursor-pointer ${
                       selected
                         ? 'bg-[var(--bg-elevated)] text-[var(--text-primary)] shadow border border-[var(--border-subtle)]'
                         : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
