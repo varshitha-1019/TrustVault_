@@ -15,6 +15,7 @@ import {
 import { toast } from 'sonner';
 import { api, ApiError } from '../api';
 import type { DocumentShare, OwnedDocument, SharePermission } from '../types';
+import { getAvatarGradient, getInitials, SEMANTIC_BADGE } from '../uiUtils';
 import { FocusDialog } from './FocusDialog';
 
 interface ShareModalProps {
@@ -118,7 +119,7 @@ export function ShareModal({ document, onClose, onChanged }: ShareModalProps) {
             initial={{ scale: 0.78, rotate: -14 }}
             animate={{ scale: 1, rotate: 0 }}
             transition={{ type: 'spring', stiffness: 360, damping: 20 }}
-            className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 border ${
+            className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 border ${
               lockState === 'unlocked'
                 ? 'bg-emerald-500/15 border-emerald-500/35 text-emerald-700 dark:text-emerald-300'
                 : 'bg-indigo-500/15 border-indigo-500/35 text-indigo-700 dark:text-cyan-300'
@@ -183,7 +184,11 @@ export function ShareModal({ document, onClose, onChanged }: ShareModalProps) {
                         : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
                     }`}
                   >
-                    {level === 'view' ? <Eye className="w-3.5 h-3.5" /> : <Download className="w-3.5 h-3.5" />}
+                    {level === 'view' ? (
+                      <Eye className="w-3.5 h-3.5 text-cyan-600 dark:text-cyan-300" />
+                    ) : (
+                      <Download className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-300" />
+                    )}
                     {level.toUpperCase()}
                   </button>
                 );
@@ -194,7 +199,7 @@ export function ShareModal({ document, onClose, onChanged }: ShareModalProps) {
               whileTap={{ scale: 0.98 }}
               type="submit"
               disabled={submitting}
-              className="min-h-11 inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 hover:brightness-110 disabled:opacity-50 text-white text-sm font-medium cursor-pointer"
+              className="min-h-11 inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 hover:brightness-110 disabled:opacity-50 text-white text-sm font-medium cursor-pointer tv-btn-sheen"
             >
               <UserPlus className="w-4 h-4" />
               {submitting ? 'Granting...' : 'Grant'}
@@ -206,7 +211,7 @@ export function ShareModal({ document, onClose, onChanged }: ShareModalProps) {
           <div
             role="alert"
             aria-live="polite"
-            className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/35 text-xs text-rose-700 dark:text-rose-200 font-medium"
+            className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/35 text-xs text-rose-800 dark:text-rose-200 font-medium"
           >
             {error}
           </div>
@@ -232,7 +237,7 @@ export function ShareModal({ document, onClose, onChanged }: ShareModalProps) {
               Document is private — nobody else can reach it.
             </div>
           ) : (
-            <div className="space-y-2">
+            <div className="space-y-2.5">
               <AnimatePresence initial={false}>
                 {shares.map((share) => (
                   <motion.div
@@ -245,10 +250,33 @@ export function ShareModal({ document, onClose, onChanged }: ShareModalProps) {
                     className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-2)] p-3.5 space-y-3"
                   >
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                      <div className="min-w-0">
-                        <div className="text-sm font-medium truncate">{share.grantee_name}</div>
-                        <div className="text-xs text-[var(--text-muted)] truncate">
-                          {share.grantee_email}
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div
+                          aria-hidden="true"
+                          className={`w-10 h-10 rounded-xl bg-gradient-to-br ${getAvatarGradient(
+                            share.grantee_email
+                          )} flex items-center justify-center text-xs font-bold text-white shadow-sm shrink-0`}
+                        >
+                          {getInitials(share.grantee_name, share.grantee_email)}
+                        </div>
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2">
+                            <span className="text-sm font-medium truncate">
+                              {share.grantee_name}
+                            </span>
+                            <span
+                              className={`font-mono text-[10px] font-semibold px-2 py-0.5 rounded-full border ${
+                                share.permission === 'view'
+                                  ? SEMANTIC_BADGE.view
+                                  : SEMANTIC_BADGE.download
+                              }`}
+                            >
+                              {share.permission.toUpperCase()}
+                            </span>
+                          </div>
+                          <div className="text-xs text-[var(--text-muted)] truncate">
+                            {share.grantee_email}
+                          </div>
                         </div>
                       </div>
 
@@ -286,7 +314,7 @@ export function ShareModal({ document, onClose, onChanged }: ShareModalProps) {
                         <button
                           type="button"
                           onClick={() => setConfirmRevokeId(share.id)}
-                          className="min-h-11 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-xs text-rose-700 dark:text-rose-200 font-medium cursor-pointer"
+                          className="min-h-11 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/35 text-xs text-rose-800 dark:text-rose-200 font-medium cursor-pointer"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                           Revoke
@@ -295,8 +323,13 @@ export function ShareModal({ document, onClose, onChanged }: ShareModalProps) {
                     </div>
 
                     {confirmRevokeId === share.id && (
-                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-2.5 rounded-lg bg-rose-500/10 border border-rose-500/35 text-xs">
-                        <span className="inline-flex items-center gap-1.5 text-rose-700 dark:text-rose-200 font-medium">
+                      <motion.div
+                        initial={{ opacity: 0, x: -4 }}
+                        animate={{ opacity: 1, x: [0, -3, 3, -2, 0] }}
+                        transition={{ duration: 0.28 }}
+                        className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-3 rounded-xl bg-rose-500/15 border border-rose-500/40 text-xs"
+                      >
+                        <span className="inline-flex items-center gap-1.5 text-rose-800 dark:text-rose-200 font-medium">
                           <ShieldAlert className="w-4 h-4 shrink-0" />
                           Immediately revoke {share.grantee_email}?
                         </span>
@@ -304,7 +337,7 @@ export function ShareModal({ document, onClose, onChanged }: ShareModalProps) {
                           <button
                             type="button"
                             onClick={() => setConfirmRevokeId(null)}
-                            className="min-h-11 px-3 py-1 rounded-lg border border-[var(--border-strong)] cursor-pointer"
+                            className="min-h-11 px-3 py-1 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-elevated)] cursor-pointer"
                           >
                             Keep
                           </button>
@@ -316,7 +349,7 @@ export function ShareModal({ document, onClose, onChanged }: ShareModalProps) {
                             Confirm Revoke
                           </button>
                         </div>
-                      </div>
+                      </motion.div>
                     )}
                   </motion.div>
                 ))}
@@ -328,3 +361,4 @@ export function ShareModal({ document, onClose, onChanged }: ShareModalProps) {
     </FocusDialog>
   );
 }
+export default ShareModal;

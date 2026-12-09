@@ -4,12 +4,20 @@ import {
   ChevronLeft,
   ChevronRight,
   Download,
+  Eye,
   Link2,
   Lock,
+  LogIn,
+  LogOut,
   RefreshCw,
+  Share2,
   ShieldAlert,
   ShieldCheck,
+  Trash2,
   Unlink,
+  Upload,
+  UserPlus,
+  type LucideIcon,
 } from 'lucide-react';
 import { api, type AuditPagination } from '../api';
 import type { AuditLogEntry, AuditVerification } from '../types';
@@ -33,20 +41,78 @@ interface AuditTrailViewProps {
   title?: string;
 }
 
-const ACTION_STYLES: Record<string, string> = {
-  upload: 'bg-cyan-500/15 text-cyan-800 dark:text-cyan-200 border-cyan-500/35',
-  share: 'bg-emerald-500/15 text-emerald-800 dark:text-emerald-200 border-emerald-500/35',
-  share_updated: 'bg-teal-500/15 text-teal-800 dark:text-teal-200 border-teal-500/35',
-  revoke: 'bg-amber-500/15 text-amber-800 dark:text-amber-200 border-amber-500/35',
-  view: 'bg-indigo-500/15 text-indigo-800 dark:text-indigo-200 border-indigo-500/35',
-  download: 'bg-violet-500/15 text-violet-800 dark:text-violet-200 border-violet-500/35',
-  delete: 'bg-rose-500/15 text-rose-800 dark:text-rose-200 border-rose-500/35',
-  login: 'bg-slate-500/15 text-slate-800 dark:text-slate-200 border-slate-500/35',
-  signup: 'bg-slate-500/15 text-slate-800 dark:text-slate-200 border-slate-500/35',
-  logout: 'bg-slate-500/10 text-slate-700 dark:text-slate-300 border-slate-500/25',
-  login_failed: 'bg-rose-500/15 text-rose-800 dark:text-rose-200 border-rose-500/35',
-  access_denied: 'bg-rose-600/20 text-rose-800 dark:text-rose-200 border-rose-500/40',
+const ACTION_META: Record<string, { badge: string; iconBg: string; icon: LucideIcon }> = {
+  upload: {
+    badge: 'bg-cyan-500/15 text-cyan-800 dark:text-cyan-200 border-cyan-500/35',
+    iconBg: 'bg-cyan-500/15 border-cyan-500/35 text-cyan-700 dark:text-cyan-300',
+    icon: Upload,
+  },
+  share: {
+    badge: 'bg-emerald-500/15 text-emerald-800 dark:text-emerald-200 border-emerald-500/35',
+    iconBg: 'bg-emerald-500/15 border-emerald-500/35 text-emerald-700 dark:text-emerald-300',
+    icon: Share2,
+  },
+  share_updated: {
+    badge: 'bg-teal-500/15 text-teal-800 dark:text-teal-200 border-teal-500/35',
+    iconBg: 'bg-teal-500/15 border-teal-500/35 text-teal-700 dark:text-teal-300',
+    icon: Share2,
+  },
+  revoke: {
+    badge: 'bg-amber-500/15 text-amber-800 dark:text-amber-200 border-amber-500/35',
+    iconBg: 'bg-amber-500/15 border-amber-500/35 text-amber-700 dark:text-amber-300',
+    icon: Unlink,
+  },
+  view: {
+    badge: 'bg-indigo-500/15 text-indigo-800 dark:text-indigo-200 border-indigo-500/35',
+    iconBg: 'bg-indigo-500/15 border-indigo-500/35 text-indigo-700 dark:text-indigo-300',
+    icon: Eye,
+  },
+  download: {
+    badge: 'bg-violet-500/15 text-violet-800 dark:text-violet-200 border-violet-500/35',
+    iconBg: 'bg-violet-500/15 border-violet-500/35 text-violet-700 dark:text-violet-300',
+    icon: Download,
+  },
+  delete: {
+    badge: 'bg-rose-500/15 text-rose-800 dark:text-rose-200 border-rose-500/35',
+    iconBg: 'bg-rose-500/15 border-rose-500/35 text-rose-700 dark:text-rose-300',
+    icon: Trash2,
+  },
+  login: {
+    badge: 'bg-slate-500/15 text-slate-800 dark:text-slate-200 border-slate-500/35',
+    iconBg: 'bg-slate-500/15 border-slate-500/30 text-slate-700 dark:text-slate-300',
+    icon: LogIn,
+  },
+  signup: {
+    badge: 'bg-slate-500/15 text-slate-800 dark:text-slate-200 border-slate-500/35',
+    iconBg: 'bg-slate-500/15 border-slate-500/30 text-slate-700 dark:text-slate-300',
+    icon: UserPlus,
+  },
+  logout: {
+    badge: 'bg-slate-500/10 text-slate-700 dark:text-slate-300 border-slate-500/25',
+    iconBg: 'bg-slate-500/10 border-slate-500/25 text-slate-600 dark:text-slate-300',
+    icon: LogOut,
+  },
+  login_failed: {
+    badge: 'bg-rose-500/15 text-rose-800 dark:text-rose-200 border-rose-500/35',
+    iconBg: 'bg-rose-500/15 border-rose-500/35 text-rose-700 dark:text-rose-300',
+    icon: ShieldAlert,
+  },
+  access_denied: {
+    badge: 'bg-rose-600/20 text-rose-800 dark:text-rose-200 border-rose-500/40',
+    iconBg: 'bg-rose-500/20 border-rose-500/40 text-rose-700 dark:text-rose-300',
+    icon: ShieldAlert,
+  },
 };
+
+const QUICK_FILTER_CHIPS = [
+  { id: '', label: 'All' },
+  { id: 'upload', label: 'upload' },
+  { id: 'share', label: 'share' },
+  { id: 'view', label: 'view' },
+  { id: 'download', label: 'download' },
+  { id: 'revoke', label: 'revoke' },
+  { id: 'access_denied', label: 'access_denied' },
+];
 
 export function AuditTrailView({
   logs,
@@ -73,7 +139,7 @@ export function AuditTrailView({
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
-            <h2 className="text-lg font-semibold">{title}</h2>
+            <h2 className="text-lg sm:text-xl font-bold">{title}</h2>
             <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-medium bg-indigo-500/15 text-indigo-800 dark:text-indigo-200 border border-indigo-500/30">
               <Lock className="w-3 h-3" />
               Append-Only Ledger
@@ -111,26 +177,26 @@ export function AuditTrailView({
       {/* Hash-Chain Verification Status + Visual Linked Blocks */}
       {verification && (
         <div
-          className={`rounded-2xl border p-4 space-y-3 backdrop-blur-xl ${
+          className={`rounded-3xl border p-4 sm:p-5 space-y-3.5 backdrop-blur-xl shadow-lg ${
             verification.valid
-              ? 'bg-emerald-500/10 border-emerald-500/35'
-              : 'bg-rose-500/15 border-rose-500/40'
+              ? 'bg-emerald-500/10 border-emerald-500/35 shadow-emerald-500/10'
+              : 'bg-rose-500/15 border-rose-500/45 shadow-rose-500/15'
           }`}
         >
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-            <div className="flex items-center gap-2 font-medium">
-              {verification.valid ? (
-                <ShieldCheck className="w-4 h-4 text-emerald-700 dark:text-emerald-300 shrink-0" />
-              ) : (
-                <ShieldAlert className="w-4 h-4 text-rose-700 dark:text-rose-300 shrink-0" />
-              )}
+            <div className="flex items-center gap-2 font-semibold">
               <span
-                className={
+                className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full border ${
                   verification.valid
-                    ? 'text-emerald-800 dark:text-emerald-200'
-                    : 'text-rose-800 dark:text-rose-200'
-                }
+                    ? 'bg-emerald-500/20 border-emerald-500/40 text-emerald-900 dark:text-emerald-100'
+                    : 'bg-rose-500/20 border-rose-500/40 text-rose-900 dark:text-rose-100'
+                }`}
               >
+                {verification.valid ? (
+                  <ShieldCheck className="w-4 h-4 text-emerald-700 dark:text-emerald-300 shrink-0" />
+                ) : (
+                  <ShieldAlert className="w-4 h-4 text-rose-700 dark:text-rose-300 shrink-0" />
+                )}
                 {verification.valid
                   ? `Chain verified ✓ (${verification.checkedCount} sequential SHA-256 blocks intact)`
                   : `Broken at #${verification.brokenAtSeq} — ${verification.reason}`}
@@ -160,7 +226,7 @@ export function AuditTrailView({
                       initial={{ opacity: 0, y: 6, scale: 0.95 }}
                       animate={{ opacity: 1, y: 0, scale: 1 }}
                       transition={{ duration: 0.22, delay: i * 0.04 }}
-                      className={`min-w-[148px] px-3.5 py-2.5 rounded-2xl border text-xs font-mono shadow-sm transition ${
+                      className={`min-w-[152px] px-3.5 py-2.5 rounded-2xl border text-xs font-mono shadow-sm transition ${
                         isBrokenBlock
                           ? 'bg-rose-500/20 border-rose-500 text-rose-900 dark:text-rose-100 ring-2 ring-rose-500/35'
                           : isAfterBreak
@@ -235,180 +301,178 @@ export function AuditTrailView({
         </div>
       )}
 
-      {/* Filter Bar */}
+      {/* Filter Chips + Inputs */}
       {(onActionFilterChange || onUserFilterChange) && (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 p-3.5 rounded-2xl vault-glass">
-          <select
-            aria-label="Filter by action"
-            value={actionFilter}
-            onChange={(e) => onActionFilterChange?.(e.target.value)}
-            className="min-h-11 px-3 py-2 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-strong)] text-xs text-[var(--text-primary)]"
-          >
-            <option value="">All Actions</option>
-            <option value="upload">upload</option>
-            <option value="share">share</option>
-            <option value="share_updated">share_updated</option>
-            <option value="revoke">revoke</option>
-            <option value="view">view</option>
-            <option value="download">download</option>
-            <option value="delete">delete</option>
-            <option value="login">login</option>
-            <option value="login_failed">login_failed</option>
-            <option value="logout">logout</option>
-            <option value="access_denied">access_denied</option>
-          </select>
+        <div className="p-4 rounded-2xl vault-glass space-y-3">
+          {onActionFilterChange && (
+            <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Quick action filter chips">
+              {QUICK_FILTER_CHIPS.map((chip) => {
+                const active = actionFilter === chip.id;
+                return (
+                  <button
+                    key={chip.id || 'all'}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => onActionFilterChange(chip.id)}
+                    className={`min-h-11 px-3 rounded-xl text-xs font-medium border transition cursor-pointer ${
+                      active
+                        ? 'bg-indigo-500/15 border-indigo-500/40 text-indigo-800 dark:text-indigo-200'
+                        : 'bg-[var(--surface-2)] border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    {chip.label}
+                  </button>
+                );
+              })}
+            </div>
+          )}
 
-          <input
-            type="text"
-            aria-label="Filter by actor or target user"
-            value={userFilter}
-            onChange={(e) => onUserFilterChange?.(e.target.value)}
-            placeholder="Filter by email or user ID..."
-            className="min-h-11 px-3 py-2 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-strong)] text-xs text-[var(--text-primary)]"
-          />
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+            <select
+              aria-label="Filter by action"
+              value={actionFilter}
+              onChange={(e) => onActionFilterChange?.(e.target.value)}
+              className="min-h-11 px-3 py-2 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-strong)] text-xs text-[var(--text-primary)]"
+            >
+              <option value="">All Actions</option>
+              <option value="upload">upload</option>
+              <option value="share">share</option>
+              <option value="share_updated">share_updated</option>
+              <option value="revoke">revoke</option>
+              <option value="view">view</option>
+              <option value="download">download</option>
+              <option value="delete">delete</option>
+              <option value="login">login</option>
+              <option value="login_failed">login_failed</option>
+              <option value="logout">logout</option>
+              <option value="access_denied">access_denied</option>
+            </select>
 
-          <input
-            type="date"
-            aria-label="From date"
-            value={fromDate}
-            onChange={(e) => onFromDateChange?.(e.target.value)}
-            className="min-h-11 px-3 py-2 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-strong)] text-xs text-[var(--text-primary)]"
-          />
+            <input
+              type="text"
+              aria-label="Filter by actor or target user"
+              value={userFilter}
+              onChange={(e) => onUserFilterChange?.(e.target.value)}
+              placeholder="Filter by email or user ID..."
+              className="min-h-11 px-3 py-2 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-strong)] text-xs text-[var(--text-primary)]"
+            />
 
-          <input
-            type="date"
-            aria-label="To date"
-            value={toDate}
-            onChange={(e) => onToDateChange?.(e.target.value)}
-            className="min-h-11 px-3 py-2 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-strong)] text-xs text-[var(--text-primary)]"
-          />
+            <input
+              type="date"
+              aria-label="From date"
+              value={fromDate}
+              onChange={(e) => onFromDateChange?.(e.target.value)}
+              className="min-h-11 px-3 py-2 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-strong)] text-xs text-[var(--text-primary)]"
+            />
+
+            <input
+              type="date"
+              aria-label="To date"
+              value={toDate}
+              onChange={(e) => onToDateChange?.(e.target.value)}
+              className="min-h-11 px-3 py-2 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-strong)] text-xs text-[var(--text-primary)]"
+            />
+          </div>
         </div>
       )}
 
-      {/* Desktop Table */}
-      <div className="hidden md:block rounded-2xl vault-glass overflow-hidden">
-        <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse">
-            <thead>
-              <tr className="border-b border-[var(--border-subtle)] bg-[var(--surface-2)] text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                <th className="py-3 px-4">Seq</th>
-                <th className="py-3 px-4">Timestamp (UTC)</th>
-                <th className="py-3 px-4">Actor</th>
-                <th className="py-3 px-4">Action</th>
-                <th className="py-3 px-4">Document</th>
-                <th className="py-3 px-4">Target / Level</th>
-                <th className="py-3 px-4">Hash</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[var(--border-subtle)] text-xs">
-              {loading && logs.length === 0 ? (
-                <tr>
-                  <td colSpan={7} className="py-10 text-center text-[var(--text-muted)]">
-                    Loading audit timeline...
-                  </td>
-                </tr>
-              ) : logs.length === 0 ? (
-                <tr>
-                  <td colSpan={7} className="py-10 text-center text-[var(--text-muted)]">
-                    No matching audit entries.
-                  </td>
-                </tr>
-              ) : (
-                logs.map((entry, idx) => (
-                  <motion.tr
-                    key={entry.id}
-                    initial={{ opacity: 0, x: -6 }}
-                    animate={{ opacity: 1, x: 0 }}
-                    transition={{ duration: 0.16, delay: Math.min(idx * 0.015, 0.2) }}
-                    className="hover:bg-[var(--surface-2)] transition"
-                  >
-                    <td className="py-3 px-4 font-mono text-[var(--text-muted)]">#{entry.seq}</td>
-                    <td className="py-3 px-4 font-mono whitespace-nowrap">
-                      {entry.occurred_at.replace('T', ' ').replace('Z', '')}
-                    </td>
-                    <td className="py-3 px-4">{entry.actor_email}</td>
-                    <td className="py-3 px-4">
+      {/* Vertical Timeline */}
+      {loading && logs.length === 0 ? (
+        <div className="space-y-3">
+          <div className="h-20 rounded-2xl bg-slate-200 dark:bg-white/5 animate-pulse" />
+          <div className="h-20 rounded-2xl bg-slate-200 dark:bg-white/5 animate-pulse" />
+        </div>
+      ) : logs.length === 0 ? (
+        <div className="p-10 rounded-2xl vault-glass text-center text-sm text-[var(--text-muted)]">
+          No matching audit entries.
+        </div>
+      ) : (
+        <div className="relative pl-5 sm:pl-7 space-y-3">
+          {/* Vertical spine */}
+          <div
+            aria-hidden="true"
+            className="absolute left-5 sm:left-7 top-4 bottom-4 w-px bg-gradient-to-b from-indigo-500/50 via-violet-500/35 to-cyan-500/20"
+          />
+
+          {logs.map((entry, idx) => {
+            const meta = ACTION_META[entry.action] ?? {
+              badge: 'bg-slate-500/15 text-[var(--text-secondary)] border-[var(--border-subtle)]',
+              iconBg: 'bg-slate-500/15 border-slate-500/30 text-[var(--text-secondary)]',
+              icon: Lock,
+            };
+            const Icon = meta.icon;
+
+            return (
+              <motion.article
+                key={entry.id}
+                initial={{ opacity: 0, x: -10 }}
+                animate={{ opacity: 1, x: 0 }}
+                transition={{ duration: 0.18, delay: Math.min(idx * 0.02, 0.24) }}
+                className="relative pl-7 sm:pl-9"
+              >
+                <div
+                  aria-hidden="true"
+                  className={`absolute left-0 -translate-x-1/2 top-4 w-8 h-8 rounded-xl border flex items-center justify-center shadow-sm ${meta.iconBg}`}
+                >
+                  <Icon className="w-4 h-4" />
+                </div>
+
+                <div className="p-3.5 sm:p-4 rounded-2xl vault-glass vault-card-lift space-y-2 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2 min-w-0">
+                      <span className="font-mono font-semibold text-[var(--text-muted)]">
+                        #{entry.seq}
+                      </span>
                       <span
-                        className={`inline-flex px-2 py-0.5 rounded-full text-xs font-medium border ${
-                          ACTION_STYLES[entry.action] ??
-                          'bg-slate-500/15 text-[var(--text-secondary)] border-[var(--border-subtle)]'
-                        }`}
+                        className={`inline-flex px-2.5 py-0.5 rounded-full text-xs font-semibold border ${meta.badge}`}
                       >
                         {entry.action}
                       </span>
-                    </td>
-                    <td className="py-3 px-4 max-w-[180px] truncate">
-                      {entry.document_title || <span className="text-[var(--text-muted)]">—</span>}
-                    </td>
-                    <td className="py-3 px-4">
-                      {entry.target_email ? (
-                        <span>
-                          {entry.target_email}
-                          {entry.permission ? ` (${entry.permission})` : ''}
+                      <span className="font-medium text-[var(--text-primary)] break-all">
+                        {entry.actor_email}
+                      </span>
+                    </div>
+
+                    <span className="font-mono text-[11px] text-[var(--text-muted)] whitespace-nowrap">
+                      {entry.occurred_at.replace('T', ' ').replace('Z', '')} UTC
+                    </span>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[var(--text-secondary)]">
+                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 min-w-0">
+                      {entry.document_title && (
+                        <span className="truncate max-w-full">
+                          Doc: <strong className="font-medium text-[var(--text-primary)]">{entry.document_title}</strong>
                         </span>
-                      ) : entry.permission ? (
-                        <span className="font-mono">{entry.permission}</span>
-                      ) : (
-                        <span className="text-[var(--text-muted)]">—</span>
                       )}
-                    </td>
-                    <td
-                      className="py-3 px-4 font-mono text-xs text-[var(--text-muted)]"
+                      {entry.target_email && (
+                        <span className="break-all">
+                          Target: <strong className="font-medium">{entry.target_email}</strong>
+                          {entry.permission ? ` (${entry.permission.toUpperCase()})` : ''}
+                        </span>
+                      )}
+                      {!entry.target_email && entry.permission && (
+                        <span className="font-mono">Level: {entry.permission.toUpperCase()}</span>
+                      )}
+                    </div>
+
+                    <span
+                      className="font-mono text-[11px] px-2 py-0.5 rounded-lg bg-[var(--surface-2)] border border-[var(--border-subtle)] text-[var(--text-muted)]"
                       title={`prev: ${entry.prev_hash}\nentry: ${entry.entry_hash}`}
                     >
-                      {entry.entry_hash.slice(0, 10)}…
-                    </td>
-                  </motion.tr>
-                ))
-              )}
-            </tbody>
-          </table>
+                      {entry.prev_hash.slice(0, 6)} → {entry.entry_hash.slice(0, 10)}…
+                    </span>
+                  </div>
+                </div>
+              </motion.article>
+            );
+          })}
         </div>
-      </div>
-
-      {/* Mobile Cards (< 768px) */}
-      <div className="md:hidden space-y-2.5">
-        {logs.length === 0 ? (
-          <div className="p-8 rounded-2xl vault-glass text-center text-xs text-[var(--text-muted)]">
-            {loading ? 'Loading audit timeline...' : 'No matching audit entries.'}
-          </div>
-        ) : (
-          logs.map((entry) => (
-            <div key={entry.id} className="p-4 rounded-2xl vault-glass space-y-2 text-xs">
-              <div className="flex items-center justify-between gap-2">
-                <span className="font-mono text-[var(--text-muted)]">#{entry.seq}</span>
-                <span
-                  className={`inline-flex px-2 py-0.5 rounded-full text-xs font-medium border ${
-                    ACTION_STYLES[entry.action] ??
-                    'bg-slate-500/15 text-[var(--text-secondary)] border-[var(--border-subtle)]'
-                  }`}
-                >
-                  {entry.action}
-                </span>
-              </div>
-              <div className="font-medium break-all">{entry.actor_email}</div>
-              {entry.document_title && (
-                <div className="text-[var(--text-secondary)] truncate">
-                  Doc: {entry.document_title}
-                </div>
-              )}
-              {entry.target_email && (
-                <div className="text-[var(--text-muted)] break-all">
-                  Target: {entry.target_email} {entry.permission ? `(${entry.permission})` : ''}
-                </div>
-              )}
-              <div className="flex items-center justify-between text-xs font-mono text-[var(--text-muted)] pt-1">
-                <span>{entry.occurred_at.slice(0, 19).replace('T', ' ')}</span>
-                <span>{entry.entry_hash.slice(0, 10)}…</span>
-              </div>
-            </div>
-          ))
-        )}
-      </div>
+      )}
 
       {/* Pagination */}
       {pagination && pagination.totalPages > 1 && onPageChange && (
-        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs pt-1">
           <span className="text-[var(--text-muted)]">
             Page {pagination.page} of {pagination.totalPages} ({pagination.total} events)
           </span>

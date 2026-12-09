@@ -1,4 +1,4 @@
-import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, MotionConfig, motion } from 'framer-motion';
 import {
   ArrowDown,
@@ -6,10 +6,14 @@ import {
   ArrowUpDown,
   Download,
   Eye,
+  FileCode2,
+  FileImage,
+  FileSpreadsheet,
   FileText,
   FolderLock,
+  Lock,
   LogOut,
-  Menu,
+  MoreVertical,
   PanelLeftClose,
   PanelLeftOpen,
   Plus,
@@ -27,8 +31,15 @@ import { Toaster, toast } from 'sonner';
 import { api, ApiError, type AuditPagination } from './api';
 import { AnimatedCounter } from './components/AnimatedCounter';
 import { FocusDialog } from './components/FocusDialog';
+import {
+  ForbiddenIllustration,
+  NotFoundIllustration,
+  SharedEmptyIllustration,
+  VaultEmptyIllustration,
+} from './components/Illustrations';
 import { ThemeToggle } from './components/ThemeToggle';
 import type { AuditLogEntry, AuditVerification, OwnedDocument, SharedDocument, User } from './types';
+import { formatBytes, getFileTypeVisual, SEMANTIC_BADGE, type FileVisualKind } from './uiUtils';
 
 // Lazy-load heavy screens and modals to keep initial bundle lean
 const AuthScreen = lazy(() =>
@@ -71,40 +82,22 @@ function parseRoute(pathname: string): RouteView {
   return { kind: 'notFound' };
 }
 
-function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+function renderKindIcon(kind: FileVisualKind) {
+  if (kind === 'image') return <FileImage className="w-4 h-4" />;
+  if (kind === 'text') return <FileCode2 className="w-4 h-4" />;
+  if (kind === 'doc') return <FileSpreadsheet className="w-4 h-4" />;
+  return <FileText className="w-4 h-4" />;
 }
 
-function VaultEmptyIllustration() {
+function StatSparkline({ colorClass }: { colorClass: string }) {
   return (
-    <svg
-      viewBox="0 0 120 96"
-      fill="none"
-      className="w-28 h-24 mx-auto"
-      aria-hidden="true"
-    >
-      <rect x="14" y="18" width="92" height="64" rx="14" className="fill-indigo-500/10 stroke-indigo-500/35" strokeWidth="2" />
-      <rect x="26" y="30" width="68" height="40" rx="8" className="fill-[var(--bg-elevated)] stroke-[var(--border-strong)]" strokeWidth="1.5" />
-      <circle cx="60" cy="50" r="11" className="fill-indigo-500/15 stroke-cyan-500" strokeWidth="2" />
-      <path d="M56 50L59 53L65 47" className="stroke-cyan-500" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  );
-}
-
-function SharedEmptyIllustration() {
-  return (
-    <svg
-      viewBox="0 0 120 96"
-      fill="none"
-      className="w-28 h-24 mx-auto"
-      aria-hidden="true"
-    >
-      <circle cx="42" cy="46" r="18" className="fill-indigo-500/10 stroke-indigo-500/35" strokeWidth="2" />
-      <circle cx="78" cy="46" r="18" className="fill-cyan-500/10 stroke-cyan-500/35" strokeWidth="2" />
-      <path d="M52 46H68" className="stroke-violet-500" strokeWidth="2.5" strokeLinecap="round" strokeDasharray="3 3" />
-      <circle cx="60" cy="46" r="5" className="fill-violet-500" />
+    <svg viewBox="0 0 64 22" fill="none" className={`w-14 h-5 ${colorClass}`} aria-hidden="true">
+      <path
+        d="M2 18C10 18 13 9 22 11C31 13 35 4 44 7C51 9 56 3 62 2"
+        stroke="currentColor"
+        strokeWidth="2"
+        strokeLinecap="round"
+      />
     </svg>
   );
 }
@@ -123,7 +116,7 @@ export function App() {
   const [theme, setTheme] = useState<'dark' | 'light'>(() => {
     const saved = localStorage.getItem('tv_theme');
     if (saved === 'light' || saved === 'dark') return saved;
-    return window.matchMedia?.('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+    return 'dark';
   });
 
   useEffect(() => {
@@ -131,7 +124,7 @@ export function App() {
     document.documentElement.setAttribute('data-theme', theme);
     localStorage.setItem('tv_theme', theme);
     const meta = document.querySelector('meta[name="theme-color"]');
-    if (meta) meta.setAttribute('content', theme === 'dark' ? '#0A0B10' : '#f4f6fb');
+    if (meta) meta.setAttribute('content', theme === 'dark' ? '#070812' : '#eef2ff');
   }, [theme]);
 
   const [user, setUser] = useState<User | null>(null);
@@ -146,6 +139,8 @@ export function App() {
   const [filterChip, setFilterChip] = useState<string>('all');
   const [sortCol, setSortCol] = useState<SortColumn>('date');
   const [sortDir, setSortDir] = useState<SortDir>('desc');
+  const [openMenuId, setOpenMenuId] = useState<string | null>(null);
+  const menuContainerRef = useRef<HTMLDivElement | null>(null);
 
   const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([]);
   const [auditVerification, setAuditVerification] = useState<AuditVerification | null>(null);
@@ -170,15 +165,37 @@ export function App() {
     if (window.location.pathname !== to) {
       window.history.pushState({}, '', to);
     }
+    setOpenMenuId(null);
     setFilterChip('all');
     setRoute(parseRoute(to));
   }, []);
 
   useEffect(() => {
-    const onPop = () => setRoute(parseRoute(window.location.pathname));
+    const onPop = () => {
+      setOpenMenuId(null);
+      setRoute(parseRoute(window.location.pathname));
+    };
     window.addEventListener('popstate', onPop);
     return () => window.removeEventListener('popstate', onPop);
   }, []);
+
+  useEffect(() => {
+    if (!openMenuId) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpenMenuId(null);
+    };
+    const onPointerDown = (e: PointerEvent) => {
+      if (menuContainerRef.current && !menuContainerRef.current.contains(e.target as Node)) {
+        setOpenMenuId(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('pointerdown', onPointerDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('pointerdown', onPointerDown);
+    };
+  }, [openMenuId]);
 
   useEffect(() => {
     api
@@ -372,6 +389,7 @@ export function App() {
         mobileOffset={{ bottom: '148px', right: '16px', left: '16px' }}
         toastOptions={{
           classNames: {
+            toast: 'backdrop-blur-xl shadow-xl',
             success:
               '!bg-emerald-50 !text-emerald-900 !border-emerald-300 dark:!bg-emerald-950 dark:!text-emerald-100 dark:!border-emerald-700',
             error:
@@ -380,23 +398,24 @@ export function App() {
         }}
       />
       {!authChecked ? (
-        <div className="min-h-[100dvh] flex items-center justify-center bg-[var(--bg-base)] text-sm text-[var(--text-muted)]">
+        <div className="min-h-[100dvh] flex items-center justify-center tv-mesh-bg text-sm text-[var(--text-muted)]">
           Verifying server session...
         </div>
       ) : !user ? (
-        <Suspense fallback={<div className="min-h-[100dvh] bg-[var(--bg-base)]" />}>
+        <Suspense fallback={<div className="min-h-[100dvh] tv-mesh-bg" />}>
           <AuthScreen onAuthenticated={(u) => setUser(u)} theme={theme} onToggleTheme={toggleTheme} />
         </Suspense>
       ) : (
-        <div className="min-h-[100dvh] flex flex-col md:flex-row vault-grid-bg bg-[var(--bg-base)] text-[var(--text-primary)] pb-24 md:pb-0">
+        <div className="min-h-[100dvh] flex flex-col md:flex-row tv-mesh-bg vault-grid-bg text-[var(--text-primary)] pb-24 md:pb-0 relative">
+          <div aria-hidden="true" className="pointer-events-none fixed inset-0 tv-noise-overlay z-0" />
           <a href="#main-content" className="skip-link">
             Skip to main content
           </a>
 
-          {/* Tablet (icon rail by default at md) & Desktop Sidebar */}
+          {/* Tablet (icon rail) & Desktop Sidebar */}
           <aside
             aria-label="Primary navigation"
-            className={`hidden md:flex md:sticky md:top-0 md:h-[100dvh] flex-col shrink-0 border-r border-[var(--border-subtle)] bg-[var(--surface-1)] backdrop-blur-xl transition-all duration-200 ${
+            className={`relative z-20 hidden md:flex md:sticky md:top-0 md:h-[100dvh] flex-col shrink-0 border-r border-[var(--border-subtle)] bg-[var(--surface-1)] backdrop-blur-xl transition-all duration-200 ${
               sidebarCollapsed ? 'w-20' : 'md:w-20 lg:w-64'
             }`}
           >
@@ -407,13 +426,13 @@ export function App() {
                 aria-label="TrustVault Home"
                 className="flex items-center gap-2.5 min-w-0 min-h-11 cursor-pointer"
               >
-                <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-indigo-500 via-violet-500 to-cyan-500 p-[1px] shrink-0">
-                  <div className="w-full h-full rounded-[11px] bg-[var(--bg-elevated)] flex items-center justify-center">
-                    <ShieldCheck className="w-4 h-4 text-indigo-600 dark:text-cyan-400" />
+                <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-indigo-500 via-violet-500 to-cyan-500 p-[1.5px] shrink-0 shadow-md">
+                  <div className="w-full h-full rounded-[10.5px] bg-[var(--bg-elevated)] flex items-center justify-center">
+                    <ShieldCheck className="w-4 h-4 text-indigo-600 dark:text-cyan-300" />
                   </div>
                 </div>
                 {!sidebarCollapsed && (
-                  <span className="hidden lg:inline font-semibold tracking-tight truncate">
+                  <span className="hidden lg:inline font-bold tracking-tight truncate">
                     TrustVault
                   </span>
                 )}
@@ -443,13 +462,20 @@ export function App() {
                     type="button"
                     onClick={() => navigate(item.path)}
                     title={item.label}
-                    className={`w-full min-h-11 flex items-center justify-center lg:justify-between gap-2 px-2.5 lg:px-3 rounded-xl text-sm font-medium transition cursor-pointer ${
+                    className={`relative w-full min-h-11 flex items-center justify-center lg:justify-between gap-2 px-2.5 lg:px-3 rounded-xl text-sm font-medium transition cursor-pointer ${
                       active
-                        ? 'bg-gradient-to-r from-indigo-500/15 via-violet-500/15 to-cyan-500/10 text-indigo-700 dark:text-white border border-indigo-500/35'
+                        ? 'text-indigo-800 dark:text-white'
                         : 'text-[var(--text-muted)] hover:bg-[var(--surface-2)] hover:text-[var(--text-primary)]'
                     }`}
                   >
-                    <span className="flex items-center gap-3 min-w-0">
+                    {active && (
+                      <motion.span
+                        layoutId="sidebar-active-pill"
+                        className="absolute inset-0 rounded-xl bg-gradient-to-r from-indigo-500/20 via-violet-500/15 to-cyan-500/15 border border-indigo-500/40"
+                        transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+                      />
+                    )}
+                    <span className="relative z-10 flex items-center gap-3 min-w-0">
                       <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
                       <span
                         className={
@@ -464,7 +490,7 @@ export function App() {
                     {!sidebarCollapsed && item.count !== undefined && (
                       <span
                         aria-hidden="true"
-                        className="hidden lg:inline text-xs font-mono px-2 py-0.5 rounded-md bg-[var(--surface-2)] tabular-nums"
+                        className="relative z-10 hidden lg:inline text-xs font-mono px-2 py-0.5 rounded-md bg-[var(--surface-2)] tabular-nums"
                       >
                         {item.count}
                       </span>
@@ -476,8 +502,8 @@ export function App() {
 
             <div className="p-2.5 lg:p-3 border-t border-[var(--border-subtle)] space-y-2">
               {!sidebarCollapsed && (
-                <div className="hidden lg:block px-3 py-2 rounded-xl bg-[var(--surface-2)] text-xs">
-                  <div className="font-medium truncate">{user.name}</div>
+                <div className="hidden lg:block px-3 py-2.5 rounded-xl bg-[var(--surface-2)] border border-[var(--border-subtle)] text-xs">
+                  <div className="font-semibold truncate">{user.name}</div>
                   <div className="text-[var(--text-muted)] truncate">{user.email}</div>
                   {user.role === 'admin' && (
                     <span className="inline-block mt-1 px-2 py-0.5 rounded-full text-[11px] font-semibold uppercase bg-amber-500/15 text-amber-800 dark:text-amber-200 border border-amber-500/35">
@@ -494,7 +520,7 @@ export function App() {
                   onClick={handleLogout}
                   aria-label="Sign out"
                   title="Sign out"
-                  className="min-h-11 w-full lg:flex-1 inline-flex items-center justify-center gap-2 px-3 rounded-xl border border-[var(--border-strong)] hover:bg-rose-500/10 hover:text-rose-600 dark:hover:text-rose-300 text-xs font-medium cursor-pointer"
+                  className="min-h-11 w-full lg:flex-1 inline-flex items-center justify-center gap-2 px-3 rounded-xl border border-[var(--border-strong)] hover:bg-rose-500/10 hover:text-rose-700 dark:hover:text-rose-300 text-xs font-medium cursor-pointer"
                 >
                   <LogOut className="w-4 h-4 shrink-0" />
                   {!sidebarCollapsed && <span className="hidden lg:inline">Sign Out</span>}
@@ -504,14 +530,14 @@ export function App() {
           </aside>
 
           {/* Main Area */}
-          <div className="flex-1 min-w-0 flex flex-col">
+          <div className="relative z-10 flex-1 min-w-0 flex flex-col">
             <header className="sticky top-0 z-30 h-16 px-3 sm:px-6 border-b border-[var(--border-subtle)] bg-[var(--surface-1)] backdrop-blur-xl flex items-center justify-between gap-2">
               <div className="flex items-center gap-2.5 min-w-0">
                 <div className="md:hidden w-8 h-8 rounded-lg bg-gradient-to-br from-indigo-500 to-cyan-500 flex items-center justify-center text-white shrink-0">
                   <ShieldCheck className="w-4 h-4" />
                 </div>
                 <div className="min-w-0">
-                  <h1 className="text-sm sm:text-base font-semibold truncate">
+                  <h1 className="text-sm sm:text-base font-bold truncate">
                     {route.kind === 'owned' && 'My Documents'}
                     {route.kind === 'shared' && 'Shared With Me'}
                     {route.kind === 'audit' && 'My Audit Trail'}
@@ -540,7 +566,7 @@ export function App() {
                     whileTap={{ scale: 0.98 }}
                     type="button"
                     onClick={() => setShowUpload(true)}
-                    className="min-h-11 inline-flex items-center gap-2 px-4 rounded-[10.5px] bg-slate-950 dark:bg-[#11131C] hover:bg-slate-900 text-white text-sm font-medium cursor-pointer"
+                    className="min-h-11 inline-flex items-center gap-2 px-4 rounded-[10.5px] bg-[#090b1e] hover:bg-[#101436] text-white text-sm font-medium cursor-pointer tv-btn-sheen"
                   >
                     <Upload className="w-4 h-4 text-cyan-400" />
                     Upload Document
@@ -551,66 +577,85 @@ export function App() {
 
             <main
               id="main-content"
-              className="flex-1 max-w-6xl w-full mx-auto px-3 sm:px-6 py-5 sm:py-6 space-y-5"
+              className="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 py-5 sm:py-7 space-y-5"
             >
               {(route.kind === 'owned' || route.kind === 'shared') && (
                 <>
-                  {/* Dashboard Tabs with Animated Pill Indicator */}
-                  <div
-                    role="tablist"
-                    aria-label="Document views"
-                    className="inline-flex p-1 rounded-xl bg-[var(--surface-2)] border border-[var(--border-subtle)] max-w-full"
-                  >
-                    {(['owned', 'shared'] as const).map((tabKey) => {
-                      const active = route.kind === tabKey;
-                      return (
-                        <button
-                          key={tabKey}
-                          type="button"
-                          role="tab"
-                          aria-selected={active}
-                          onClick={() => navigate(tabKey === 'owned' ? '/' : '/shared')}
-                          className={`relative min-h-11 px-3 sm:px-4 rounded-lg text-xs sm:text-sm font-medium transition cursor-pointer ${
-                            active ? 'text-[var(--text-primary)]' : 'text-[var(--text-muted)]'
-                          }`}
-                        >
-                          {active && (
-                            <motion.span
-                              layoutId="dashboard-tab-pill"
-                              className="absolute inset-0 rounded-lg bg-[var(--bg-elevated)] shadow border border-[var(--border-subtle)]"
-                              transition={{ type: 'spring', stiffness: 420, damping: 32 }}
-                            />
-                          )}
-                          <span className="relative z-10 inline-flex items-center gap-2">
-                            {tabKey === 'owned' ? 'My documents' : 'Shared with me'}
-                            <span className="font-mono text-xs px-1.5 py-0.5 rounded bg-[var(--surface-2)] tabular-nums">
-                              {tabKey === 'owned' ? ownedDocs.length : sharedDocs.length}
-                            </span>
-                          </span>
-                        </button>
-                      );
-                    })}
+                  {/* Animated Gradient Greeting Header */}
+                  <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="text-xs font-mono uppercase tracking-wider text-indigo-700 dark:text-cyan-300">
+                        {route.kind === 'owned' ? 'Zero-Trust Vault' : 'Colleague Access'}
+                      </p>
+                      <h2 className="text-2xl sm:text-3xl font-bold tracking-tight mt-0.5 break-words">
+                        Welcome back, <span className="hero-gradient-text">{user.name}</span>
+                      </h2>
+                      <p className="text-xs sm:text-sm text-[var(--text-muted)] mt-1">
+                        {route.kind === 'owned'
+                          ? 'Files stay strictly private until you issue an explicit VIEW or DOWNLOAD grant.'
+                          : 'Every document listed below enforces server-verified permissions on every byte.'}
+                      </p>
+                    </div>
                   </div>
 
-                  {/* Stat Cards */}
-                  <section aria-label="Vault statistics" className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                  {/* Stat Cards with Sparklines */}
+                  <section aria-label="Vault statistics" className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
                     {[
-                      { label: 'Owned Files', value: ownedDocs.length, cls: 'text-indigo-700 dark:text-indigo-300' },
-                      { label: 'Active Grants', value: totalActiveShares, cls: 'text-emerald-700 dark:text-emerald-300' },
-                      { label: 'Shared With Me', value: sharedDocs.length, cls: 'text-cyan-700 dark:text-cyan-300' },
+                      {
+                        label: 'Owned Files',
+                        value: ownedDocs.length,
+                        cls: 'text-indigo-700 dark:text-indigo-300',
+                        iconBg: 'bg-indigo-500/15 text-indigo-600 dark:text-indigo-300 border-indigo-500/30',
+                        icon: FolderLock,
+                      },
+                      {
+                        label: 'Active Grants',
+                        value: totalActiveShares,
+                        cls: 'text-emerald-700 dark:text-emerald-300',
+                        iconBg: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30',
+                        icon: Share2,
+                      },
+                      {
+                        label: 'Shared With Me',
+                        value: sharedDocs.length,
+                        cls: 'text-cyan-700 dark:text-cyan-300',
+                        iconBg: 'bg-cyan-500/15 text-cyan-700 dark:text-cyan-300 border-cyan-500/30',
+                        icon: Users,
+                      },
                       {
                         label: 'Private Files',
                         value: ownedDocs.filter((d) => d.active_shares_count === 0).length,
                         cls: 'text-violet-700 dark:text-violet-300',
+                        iconBg: 'bg-violet-500/15 text-violet-700 dark:text-violet-300 border-violet-500/30',
+                        icon: Lock,
                       },
-                    ].map((stat) => (
-                      <div key={stat.label} className="p-3.5 sm:p-4 rounded-2xl vault-glass">
-                        <div className="text-xs text-[var(--text-muted)]">{stat.label}</div>
-                        <div className={`text-2xl font-bold mt-1 ${stat.cls}`}>
-                          <AnimatedCounter value={stat.value} />
-                        </div>
-                      </div>
-                    ))}
+                    ].map((stat, idx) => {
+                      const StatIcon = stat.icon;
+                      return (
+                        <motion.div
+                          key={stat.label}
+                          initial={{ opacity: 0, y: 10 }}
+                          animate={{ opacity: 1, y: 0 }}
+                          transition={{ duration: 0.24, delay: idx * 0.04 }}
+                          className="p-4 rounded-2xl vault-glass vault-card-lift flex flex-col justify-between gap-2"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-medium text-[var(--text-muted)] truncate">
+                              {stat.label}
+                            </span>
+                            <span className={`w-8 h-8 rounded-xl border flex items-center justify-center shrink-0 ${stat.iconBg}`}>
+                              <StatIcon className="w-4 h-4" />
+                            </span>
+                          </div>
+                          <div className="flex items-end justify-between gap-2">
+                            <div className={`text-2xl sm:text-3xl font-bold ${stat.cls}`}>
+                              <AnimatedCounter value={stat.value} />
+                            </div>
+                            <StatSparkline colorClass={stat.cls} />
+                          </div>
+                        </motion.div>
+                      );
+                    })}
                   </section>
                 </>
               )}
@@ -619,10 +664,10 @@ export function App() {
                 {(route.kind === 'owned' || route.kind === 'shared') && (
                   <motion.div
                     key={route.kind}
-                    initial={{ opacity: 0, y: 8 }}
+                    initial={{ opacity: 0, y: 10 }}
                     animate={{ opacity: 1, y: 0 }}
-                    exit={{ opacity: 0, y: -6 }}
-                    transition={{ duration: 0.16 }}
+                    exit={{ opacity: 0, y: -8 }}
+                    transition={{ duration: 0.18 }}
                     className="space-y-4"
                   >
                     {/* Search + Filter Chips + Sort */}
@@ -659,7 +704,7 @@ export function App() {
                               type="button"
                               aria-pressed={active}
                               onClick={() => setFilterChip(chip.id)}
-                              className={`min-h-11 px-3 rounded-xl text-xs font-medium border transition cursor-pointer ${
+                              className={`min-h-11 px-3.5 rounded-xl text-xs font-medium border transition cursor-pointer ${
                                 active
                                   ? 'bg-indigo-500/15 border-indigo-500/40 text-indigo-800 dark:text-indigo-200'
                                   : 'bg-[var(--surface-1)] border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-[var(--text-primary)]'
@@ -695,13 +740,13 @@ export function App() {
                       </div>
                     ) : route.kind === 'owned' ? (
                       filteredOwned.length === 0 ? (
-                        <div className="rounded-2xl border border-dashed border-[var(--border-strong)] vault-glass p-10 text-center space-y-3">
+                        <div className="rounded-3xl border border-dashed border-[var(--border-strong)] vault-glass p-10 text-center space-y-3">
                           <VaultEmptyIllustration />
-                          <h2 className="text-base font-semibold">
+                          <h3 className="text-base font-semibold">
                             {searchQuery || filterChip !== 'all'
                               ? 'No matching documents'
                               : 'Your vault is empty'}
-                          </h2>
+                          </h3>
                           <p className="text-xs text-[var(--text-muted)] max-w-sm mx-auto">
                             {searchQuery || filterChip !== 'all'
                               ? 'Try adjusting your search query or filter chip.'
@@ -711,7 +756,7 @@ export function App() {
                             <button
                               type="button"
                               onClick={() => setShowUpload(true)}
-                              className="min-h-11 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-medium cursor-pointer"
+                              className="min-h-11 px-5 py-2 rounded-xl bg-gradient-to-r from-indigo-600 to-cyan-600 hover:brightness-110 text-white text-xs font-medium cursor-pointer"
                             >
                               Upload First File
                             </button>
@@ -719,82 +764,108 @@ export function App() {
                         </div>
                       ) : (
                         <>
-                          {/* Desktop Sortable Table (>=1280px) */}
-                          <div className="hidden xl:block rounded-2xl vault-glass overflow-hidden">
-                            <div className="overflow-x-auto">
-                              <table className="w-full text-left border-collapse">
-                                <thead>
-                                  <tr className="border-b border-[var(--border-subtle)] bg-[var(--surface-2)] text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                                    <th className="py-2 px-4">
-                                      <button
-                                        type="button"
-                                        onClick={() => toggleSort('title')}
-                                        className="min-h-11 inline-flex items-center gap-1.5 cursor-pointer hover:text-[var(--text-primary)]"
-                                      >
-                                        Document {renderSortIcon('title')}
-                                      </button>
-                                    </th>
-                                    <th className="py-2 px-4">
-                                      <button
-                                        type="button"
-                                        onClick={() => toggleSort('size')}
-                                        className="min-h-11 inline-flex items-center gap-1.5 cursor-pointer hover:text-[var(--text-primary)]"
-                                      >
-                                        Size {renderSortIcon('size')}
-                                      </button>
-                                    </th>
-                                    <th className="py-2 px-4">
-                                      <button
-                                        type="button"
-                                        onClick={() => toggleSort('access')}
-                                        className="min-h-11 inline-flex items-center gap-1.5 cursor-pointer hover:text-[var(--text-primary)]"
-                                      >
-                                        Access {renderSortIcon('access')}
-                                      </button>
-                                    </th>
-                                    <th className="py-2 px-4">
-                                      <button
-                                        type="button"
-                                        onClick={() => toggleSort('date')}
-                                        className="min-h-11 inline-flex items-center gap-1.5 cursor-pointer hover:text-[var(--text-primary)]"
-                                      >
-                                        Uploaded {renderSortIcon('date')}
-                                      </button>
-                                    </th>
-                                    <th className="py-3 px-4 text-right">Actions</th>
-                                  </tr>
-                                </thead>
-                                <tbody className="divide-y divide-[var(--border-subtle)] text-sm">
-                                  {filteredOwned.map((doc) => (
+                          {/* Desktop Sortable Table (>=1024px) — Open + Kebab Menu so Actions NEVER clips */}
+                          <div
+                            ref={menuContainerRef}
+                            className="hidden lg:block rounded-2xl vault-glass"
+                          >
+                            <table className="w-full text-left border-collapse">
+                              <thead>
+                                <tr className="border-b border-[var(--border-subtle)] bg-[var(--surface-2)] text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                                  <th className="py-2.5 px-4 rounded-tl-2xl">
+                                    <button
+                                      type="button"
+                                      onClick={() => toggleSort('title')}
+                                      className="min-h-11 inline-flex items-center gap-1.5 cursor-pointer hover:text-[var(--text-primary)]"
+                                    >
+                                      Document {renderSortIcon('title')}
+                                    </button>
+                                  </th>
+                                  <th className="py-2.5 px-4">
+                                    <button
+                                      type="button"
+                                      onClick={() => toggleSort('size')}
+                                      className="min-h-11 inline-flex items-center gap-1.5 cursor-pointer hover:text-[var(--text-primary)]"
+                                    >
+                                      Size {renderSortIcon('size')}
+                                    </button>
+                                  </th>
+                                  <th className="py-2.5 px-4">
+                                    <button
+                                      type="button"
+                                      onClick={() => toggleSort('access')}
+                                      className="min-h-11 inline-flex items-center gap-1.5 cursor-pointer hover:text-[var(--text-primary)]"
+                                    >
+                                      Access {renderSortIcon('access')}
+                                    </button>
+                                  </th>
+                                  <th className="py-2.5 px-4">
+                                    <button
+                                      type="button"
+                                      onClick={() => toggleSort('date')}
+                                      className="min-h-11 inline-flex items-center gap-1.5 cursor-pointer hover:text-[var(--text-primary)]"
+                                    >
+                                      Uploaded {renderSortIcon('date')}
+                                    </button>
+                                  </th>
+                                  <th className="py-3 px-4 text-right rounded-tr-2xl">Actions</th>
+                                </tr>
+                              </thead>
+                              <tbody className="divide-y divide-[var(--border-subtle)] text-sm">
+                                {filteredOwned.map((doc, idx) => {
+                                  const fileVisual = getFileTypeVisual(
+                                    doc.mime_type,
+                                    doc.original_filename
+                                  );
+                                  const menuOpen = openMenuId === doc.id;
+                                  const openUpward =
+                                    filteredOwned.length > 2 && idx >= filteredOwned.length - 2;
+
+                                  return (
                                     <tr
                                       key={doc.id}
-                                      className="hover:bg-[var(--surface-2)] transition"
+                                      className="hover:bg-[var(--surface-2)]/65 transition"
                                     >
                                       <td className="py-3.5 px-4">
-                                        <div className="flex items-center gap-3">
-                                          <FileText className="w-5 h-5 text-indigo-600 dark:text-cyan-400 shrink-0" />
+                                        <div className="flex items-center gap-3 min-w-0">
+                                          <div
+                                            className={`w-10 h-10 rounded-xl border flex items-center justify-center shrink-0 ${fileVisual.iconBoxClass}`}
+                                          >
+                                            {renderKindIcon(fileVisual.kind)}
+                                          </div>
                                           <div className="min-w-0">
-                                            <div className="font-medium truncate max-w-[220px]">
-                                              {doc.title}
+                                            <div className="flex items-center gap-2">
+                                              <span className="font-semibold truncate max-w-[240px]">
+                                                {doc.title}
+                                              </span>
+                                              <span
+                                                className={`font-mono text-[10px] font-bold px-1.5 py-0.5 rounded border shrink-0 ${fileVisual.chipClass}`}
+                                              >
+                                                {fileVisual.shortLabel}
+                                              </span>
                                             </div>
-                                            <div className="text-xs text-[var(--text-muted)] truncate max-w-[220px]">
+                                            <div className="text-xs text-[var(--text-muted)] truncate max-w-[280px]">
                                               {doc.original_filename} •{' '}
                                               <span className="font-mono">{doc.id.slice(0, 8)}</span>
                                             </div>
                                           </div>
                                         </div>
                                       </td>
-                                      <td className="py-3.5 px-4 text-xs whitespace-nowrap">
+                                      <td className="py-3.5 px-4 text-xs whitespace-nowrap font-mono">
                                         {formatBytes(doc.size_bytes)}
                                       </td>
                                       <td className="py-3.5 px-4 whitespace-nowrap">
                                         {doc.active_shares_count === 0 ? (
-                                          <span className="px-2.5 py-0.5 rounded-full text-xs font-medium bg-[var(--surface-2)] text-[var(--text-secondary)] border border-[var(--border-subtle)]">
-                                            Private
+                                          <span
+                                            className={`px-2.5 py-0.5 rounded-full text-xs font-semibold border ${SEMANTIC_BADGE.private}`}
+                                          >
+                                            PRIVATE
                                           </span>
                                         ) : (
-                                          <span className="px-2.5 py-0.5 rounded-full text-xs font-medium bg-emerald-500/15 text-emerald-800 dark:text-emerald-200 border border-emerald-500/35">
-                                            Shared ({doc.active_shares_count})
+                                          <span
+                                            className={`px-2.5 py-0.5 rounded-full text-xs font-semibold border ${SEMANTIC_BADGE.download}`}
+                                          >
+                                            SHARED ({doc.active_shares_count})
                                           </span>
                                         )}
                                       </td>
@@ -802,186 +873,277 @@ export function App() {
                                         {new Date(doc.created_at).toLocaleDateString()}
                                       </td>
                                       <td className="py-3.5 px-4">
-                                        <div className="flex items-center justify-end gap-1.5">
+                                        <div className="relative flex items-center justify-end gap-1.5">
                                           <button
                                             type="button"
                                             onClick={() => navigate(`/documents/${doc.id}`)}
-                                            className="min-h-11 inline-flex items-center gap-1 px-3 rounded-xl bg-[var(--surface-2)] hover:brightness-95 text-xs font-medium cursor-pointer"
+                                            className="min-h-11 inline-flex items-center gap-1.5 px-3.5 rounded-xl bg-[var(--surface-2)] hover:bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-xs font-semibold cursor-pointer"
                                           >
-                                            <Eye className="w-3.5 h-3.5" />
+                                            <Eye className="w-3.5 h-3.5 text-cyan-600 dark:text-cyan-300" />
                                             Open
                                           </button>
-                                          <a
-                                            href={api.downloadUrl(doc.id)}
-                                            className="min-h-11 inline-flex items-center gap-1 px-3 rounded-xl bg-[var(--surface-2)] hover:brightness-95 text-xs font-medium"
-                                          >
-                                            <Download className="w-3.5 h-3.5" />
-                                            Download
-                                          </a>
+
                                           <button
                                             type="button"
-                                            onClick={() => setShareTarget(doc)}
-                                            className="min-h-11 inline-flex items-center gap-1 px-3 rounded-xl bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-500/35 text-xs font-medium text-indigo-800 dark:text-indigo-200 cursor-pointer"
+                                            aria-haspopup="menu"
+                                            aria-expanded={menuOpen}
+                                            aria-label={`More actions for ${doc.title}`}
+                                            onClick={() =>
+                                              setOpenMenuId((cur) => (cur === doc.id ? null : doc.id))
+                                            }
+                                            className="min-h-11 min-w-11 inline-flex items-center justify-center rounded-xl border border-[var(--border-strong)] bg-[var(--surface-1)] hover:bg-[var(--surface-2)] cursor-pointer"
                                           >
-                                            <Share2 className="w-3.5 h-3.5" />
-                                            Share
+                                            <MoreVertical className="w-4 h-4" />
                                           </button>
-                                          <button
-                                            type="button"
-                                            onClick={() => handleOpenDocAudit(doc)}
-                                            className="min-h-11 inline-flex items-center gap-1 px-3 rounded-xl border border-[var(--border-strong)] hover:bg-[var(--surface-2)] text-xs cursor-pointer"
-                                          >
-                                            <ScrollText className="w-3.5 h-3.5" />
-                                            Audit
-                                          </button>
-                                          <button
-                                            type="button"
-                                            onClick={() => setDeleteTarget(doc)}
-                                            aria-label={`Delete ${doc.title}`}
-                                            className="min-h-11 min-w-11 inline-flex items-center justify-center rounded-xl text-rose-600 dark:text-rose-400 hover:bg-rose-500/15 cursor-pointer"
-                                          >
-                                            <Trash2 className="w-4 h-4" />
-                                          </button>
+
+                                          {menuOpen && (
+                                            <div
+                                              role="menu"
+                                              aria-label={`Document actions for ${doc.title}`}
+                                              className={`absolute right-0 ${
+                                                openUpward ? 'bottom-full mb-1.5' : 'top-full mt-1.5'
+                                              } z-50 w-48 rounded-2xl vault-glass border border-[var(--border-strong)] p-1.5 shadow-2xl space-y-0.5`}
+                                            >
+                                              <button
+                                                type="button"
+                                                role="menuitem"
+                                                onClick={() => {
+                                                  setOpenMenuId(null);
+                                                  navigate(`/documents/${doc.id}`);
+                                                }}
+                                                className="w-full min-h-11 px-3 rounded-xl flex items-center gap-2.5 text-xs font-medium hover:bg-[var(--surface-2)] cursor-pointer"
+                                              >
+                                                <Eye className="w-4 h-4 text-cyan-500" />
+                                                Open Preview
+                                              </button>
+                                              <a
+                                                role="menuitem"
+                                                href={api.downloadUrl(doc.id)}
+                                                onClick={() => setOpenMenuId(null)}
+                                                className="w-full min-h-11 px-3 rounded-xl flex items-center gap-2.5 text-xs font-medium hover:bg-[var(--surface-2)]"
+                                              >
+                                                <Download className="w-4 h-4 text-emerald-500" />
+                                                Download File
+                                              </a>
+                                              <button
+                                                type="button"
+                                                role="menuitem"
+                                                onClick={() => {
+                                                  setOpenMenuId(null);
+                                                  setShareTarget(doc);
+                                                }}
+                                                className="w-full min-h-11 px-3 rounded-xl flex items-center gap-2.5 text-xs font-medium hover:bg-[var(--surface-2)] cursor-pointer"
+                                              >
+                                                <Share2 className="w-4 h-4 text-indigo-500" />
+                                                Share &amp; Access
+                                              </button>
+                                              <button
+                                                type="button"
+                                                role="menuitem"
+                                                onClick={() => {
+                                                  setOpenMenuId(null);
+                                                  void handleOpenDocAudit(doc);
+                                                }}
+                                                className="w-full min-h-11 px-3 rounded-xl flex items-center gap-2.5 text-xs font-medium hover:bg-[var(--surface-2)] cursor-pointer"
+                                              >
+                                                <ScrollText className="w-4 h-4 text-violet-500" />
+                                                Audit Trail
+                                              </button>
+                                              <div className="my-1 border-t border-[var(--border-subtle)]" />
+                                              <button
+                                                type="button"
+                                                role="menuitem"
+                                                onClick={() => {
+                                                  setOpenMenuId(null);
+                                                  setDeleteTarget(doc);
+                                                }}
+                                                className="w-full min-h-11 px-3 rounded-xl flex items-center gap-2.5 text-xs font-medium text-rose-700 dark:text-rose-300 hover:bg-rose-500/15 cursor-pointer"
+                                              >
+                                                <Trash2 className="w-4 h-4" />
+                                                Delete Permanently
+                                              </button>
+                                            </div>
+                                          )}
                                         </div>
                                       </td>
                                     </tr>
-                                  ))}
-                                </tbody>
-                              </table>
-                            </div>
+                                  );
+                                })}
+                              </tbody>
+                            </table>
                           </div>
 
-                          {/* Mobile & Tablet Cards (<1280px) */}
-                          <div className="xl:hidden grid grid-cols-1 md:grid-cols-2 gap-3">
-                            {filteredOwned.map((doc, idx) => (
-                              <motion.div
-                                key={doc.id}
-                                initial={{ opacity: 0, y: 10 }}
-                                animate={{ opacity: 1, y: 0 }}
-                                transition={{ duration: 0.2, delay: idx * 0.03 }}
-                                className="p-4 rounded-2xl vault-glass space-y-3"
-                              >
-                                <div className="flex items-start justify-between gap-2">
-                                  <div className="min-w-0">
-                                    <div className="font-medium text-sm truncate">{doc.title}</div>
-                                    <div className="text-xs text-[var(--text-muted)] truncate">
-                                      {formatBytes(doc.size_bytes)} • {doc.original_filename}
+                          {/* Mobile & Tablet Cards (<1024px) */}
+                          <div className="lg:hidden grid grid-cols-1 md:grid-cols-2 gap-3">
+                            {filteredOwned.map((doc, idx) => {
+                              const fileVisual = getFileTypeVisual(
+                                doc.mime_type,
+                                doc.original_filename
+                              );
+                              return (
+                                <motion.div
+                                  key={doc.id}
+                                  initial={{ opacity: 0, y: 10 }}
+                                  animate={{ opacity: 1, y: 0 }}
+                                  transition={{ duration: 0.2, delay: idx * 0.03 }}
+                                  className="p-4 rounded-2xl vault-glass vault-card-lift space-y-3"
+                                >
+                                  <div className="flex items-start justify-between gap-2">
+                                    <div className="flex items-start gap-2.5 min-w-0">
+                                      <div
+                                        className={`w-10 h-10 rounded-xl border flex items-center justify-center shrink-0 ${fileVisual.iconBoxClass}`}
+                                      >
+                                        {renderKindIcon(fileVisual.kind)}
+                                      </div>
+                                      <div className="min-w-0">
+                                        <div className="font-semibold text-sm truncate">{doc.title}</div>
+                                        <div className="text-xs text-[var(--text-muted)] truncate">
+                                          {formatBytes(doc.size_bytes)} • {doc.original_filename}
+                                        </div>
+                                      </div>
                                     </div>
+                                    <span
+                                      className={`shrink-0 px-2 py-0.5 rounded-full text-[11px] font-semibold border ${
+                                        doc.active_shares_count === 0
+                                          ? SEMANTIC_BADGE.private
+                                          : SEMANTIC_BADGE.download
+                                      }`}
+                                    >
+                                      {doc.active_shares_count === 0
+                                        ? 'PRIVATE'
+                                        : `SHARED (${doc.active_shares_count})`}
+                                    </span>
                                   </div>
-                                  <span
-                                    className={`shrink-0 px-2 py-0.5 rounded-full text-xs font-medium border ${
-                                      doc.active_shares_count === 0
-                                        ? 'bg-[var(--surface-2)] text-[var(--text-secondary)] border-[var(--border-subtle)]'
-                                        : 'bg-emerald-500/15 text-emerald-800 dark:text-emerald-200 border-emerald-500/35'
-                                    }`}
-                                  >
-                                    {doc.active_shares_count === 0
-                                      ? 'Private'
-                                      : `Shared (${doc.active_shares_count})`}
-                                  </span>
-                                </div>
 
-                                <div className="grid grid-cols-2 gap-2">
-                                  <button
-                                    type="button"
-                                    onClick={() => navigate(`/documents/${doc.id}`)}
-                                    className="min-h-11 inline-flex items-center justify-center gap-1.5 rounded-xl bg-[var(--surface-2)] text-xs font-medium cursor-pointer"
-                                  >
-                                    <Eye className="w-3.5 h-3.5" />
-                                    Open
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => setShareTarget(doc)}
-                                    className="min-h-11 inline-flex items-center justify-center gap-1.5 rounded-xl bg-indigo-500/15 text-indigo-800 dark:text-indigo-200 text-xs font-medium cursor-pointer"
-                                  >
-                                    <Share2 className="w-3.5 h-3.5" />
-                                    Share
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => handleOpenDocAudit(doc)}
-                                    className="min-h-11 inline-flex items-center justify-center gap-1.5 rounded-xl border border-[var(--border-strong)] text-xs cursor-pointer"
-                                  >
-                                    <ScrollText className="w-3.5 h-3.5" />
-                                    Audit
-                                  </button>
+                                  <div className="grid grid-cols-2 gap-2">
+                                    <button
+                                      type="button"
+                                      onClick={() => navigate(`/documents/${doc.id}`)}
+                                      className="min-h-11 inline-flex items-center justify-center gap-1.5 rounded-xl bg-[var(--surface-2)] text-xs font-medium cursor-pointer"
+                                    >
+                                      <Eye className="w-3.5 h-3.5" />
+                                      Open
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setShareTarget(doc)}
+                                      className="min-h-11 inline-flex items-center justify-center gap-1.5 rounded-xl bg-indigo-500/15 text-indigo-800 dark:text-indigo-200 border border-indigo-500/30 text-xs font-medium cursor-pointer"
+                                    >
+                                      <Share2 className="w-3.5 h-3.5" />
+                                      Share
+                                    </button>
+                                    <a
+                                      href={api.downloadUrl(doc.id)}
+                                      className="min-h-11 inline-flex items-center justify-center gap-1.5 rounded-xl border border-[var(--border-strong)] text-xs font-medium"
+                                    >
+                                      <Download className="w-3.5 h-3.5" />
+                                      Download
+                                    </a>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleOpenDocAudit(doc)}
+                                      className="min-h-11 inline-flex items-center justify-center gap-1.5 rounded-xl border border-[var(--border-strong)] text-xs cursor-pointer"
+                                    >
+                                      <ScrollText className="w-3.5 h-3.5" />
+                                      Audit
+                                    </button>
+                                  </div>
                                   <button
                                     type="button"
                                     onClick={() => setDeleteTarget(doc)}
-                                    className="min-h-11 inline-flex items-center justify-center gap-1.5 rounded-xl bg-rose-500/15 text-rose-700 dark:text-rose-200 text-xs font-medium cursor-pointer"
+                                    className="w-full min-h-11 inline-flex items-center justify-center gap-1.5 rounded-xl bg-rose-500/15 text-rose-800 dark:text-rose-200 border border-rose-500/30 text-xs font-medium cursor-pointer"
                                   >
                                     <Trash2 className="w-3.5 h-3.5" />
-                                    Delete
+                                    Delete Document
                                   </button>
-                                </div>
-                              </motion.div>
-                            ))}
+                                </motion.div>
+                              );
+                            })}
                           </div>
                         </>
                       )
                     ) : filteredShared.length === 0 ? (
-                      <div className="rounded-2xl border border-dashed border-[var(--border-strong)] vault-glass p-10 text-center space-y-2">
+                      <div className="rounded-3xl border border-dashed border-[var(--border-strong)] vault-glass p-10 text-center space-y-2">
                         <SharedEmptyIllustration />
-                        <h2 className="text-base font-semibold">Nothing shared with you</h2>
+                        <h3 className="text-base font-semibold">Nothing shared with you</h3>
                         <p className="text-xs text-[var(--text-muted)]">
                           Documents shared with {user.email} appear here immediately.
                         </p>
                       </div>
                     ) : (
-                      <div className="grid sm:grid-cols-2 gap-3">
-                        {filteredShared.map((doc, idx) => (
-                          <motion.div
-                            key={doc.share_id}
-                            initial={{ opacity: 0, y: 10 }}
-                            animate={{ opacity: 1, y: 0 }}
-                            transition={{ duration: 0.2, delay: idx * 0.03 }}
-                            whileHover={{ y: -2 }}
-                            className="p-4 rounded-2xl vault-glass space-y-3 hover:border-indigo-500/40 transition"
-                          >
-                            <div className="flex items-start justify-between gap-2">
-                              <div className="min-w-0">
-                                <div className="font-semibold text-sm truncate">{doc.title}</div>
-                                <div className="text-xs text-[var(--text-muted)] truncate mt-0.5">
-                                  From {doc.owner_name} ({doc.owner_email})
+                      <div className="grid sm:grid-cols-2 gap-3.5">
+                        {filteredShared.map((doc, idx) => {
+                          const fileVisual = getFileTypeVisual(
+                            doc.mime_type,
+                            doc.original_filename
+                          );
+                          return (
+                            <motion.div
+                              key={doc.share_id}
+                              initial={{ opacity: 0, y: 10 }}
+                              animate={{ opacity: 1, y: 0 }}
+                              transition={{ duration: 0.2, delay: idx * 0.03 }}
+                              whileHover={{ y: -2 }}
+                              className="p-4 sm:p-5 rounded-2xl vault-glass vault-card-lift space-y-3"
+                            >
+                              <div className="flex items-start justify-between gap-2">
+                                <div className="flex items-start gap-3 min-w-0">
+                                  <div
+                                    className={`w-10 h-10 rounded-xl border flex items-center justify-center shrink-0 ${fileVisual.iconBoxClass}`}
+                                  >
+                                    {renderKindIcon(fileVisual.kind)}
+                                  </div>
+                                  <div className="min-w-0">
+                                    <div className="font-semibold text-sm truncate">{doc.title}</div>
+                                    <div className="text-xs text-[var(--text-muted)] truncate mt-0.5">
+                                      From {doc.owner_name} ({doc.owner_email})
+                                    </div>
+                                  </div>
                                 </div>
-                              </div>
-                              <span
-                                className={`shrink-0 px-2.5 py-0.5 rounded-full text-xs font-medium border ${
-                                  doc.permission === 'view'
-                                    ? 'bg-amber-500/15 text-amber-800 dark:text-amber-200 border-amber-500/35'
-                                    : 'bg-emerald-500/15 text-emerald-800 dark:text-emerald-200 border-emerald-500/35'
-                                }`}
-                              >
-                                {doc.permission === 'view' ? 'VIEW ONLY' : 'DOWNLOAD'}
-                              </span>
-                            </div>
-
-                            <div className="text-xs text-[var(--text-muted)]">
-                              {doc.original_filename} • {formatBytes(doc.size_bytes)}
-                            </div>
-
-                            <div className="flex items-center gap-2 pt-1">
-                              <button
-                                type="button"
-                                onClick={() => navigate(`/documents/${doc.document_id}`)}
-                                className="min-h-11 flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl bg-[var(--surface-2)] text-xs font-medium cursor-pointer"
-                              >
-                                <Eye className="w-3.5 h-3.5" />
-                                View Document
-                              </button>
-                              {doc.permission === 'download' && (
-                                <a
-                                  href={api.downloadUrl(doc.document_id)}
-                                  className="min-h-11 flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-indigo-600 to-cyan-600 text-white text-xs font-medium"
+                                <span
+                                  className={`shrink-0 px-2.5 py-0.5 rounded-full text-xs font-semibold border ${
+                                    doc.permission === 'view'
+                                      ? SEMANTIC_BADGE.view
+                                      : SEMANTIC_BADGE.download
+                                  }`}
                                 >
-                                  <Download className="w-3.5 h-3.5" />
-                                  Download
-                                </a>
-                              )}
-                            </div>
-                          </motion.div>
-                        ))}
+                                  {doc.permission === 'view' ? 'VIEW ONLY' : 'DOWNLOAD'}
+                                </span>
+                              </div>
+
+                              <div className="text-xs text-[var(--text-muted)] flex items-center gap-2">
+                                <span
+                                  className={`font-mono text-[10px] font-bold px-1.5 py-0.5 rounded border ${fileVisual.chipClass}`}
+                                >
+                                  {fileVisual.shortLabel}
+                                </span>
+                                <span className="truncate">
+                                  {doc.original_filename} • {formatBytes(doc.size_bytes)}
+                                </span>
+                              </div>
+
+                              <div className="flex items-center gap-2 pt-1">
+                                <button
+                                  type="button"
+                                  onClick={() => navigate(`/documents/${doc.document_id}`)}
+                                  className="min-h-11 flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl bg-[var(--surface-2)] hover:bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-xs font-medium cursor-pointer"
+                                >
+                                  <Eye className="w-3.5 h-3.5 text-cyan-600 dark:text-cyan-300" />
+                                  View Document
+                                </button>
+                                {doc.permission === 'download' && (
+                                  <a
+                                    href={api.downloadUrl(doc.document_id)}
+                                    className="min-h-11 flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-indigo-600 to-cyan-600 text-white text-xs font-medium tv-btn-sheen"
+                                  >
+                                    <Download className="w-3.5 h-3.5" />
+                                    Download
+                                  </a>
+                                )}
+                              </div>
+                            </motion.div>
+                          );
+                        })}
                       </div>
                     )}
                   </motion.div>
@@ -1037,21 +1199,19 @@ export function App() {
                     exit={{ opacity: 0, y: -6 }}
                   >
                     {user.role !== 'admin' ? (
-                      <div className="rounded-2xl vault-glass border-rose-500/35 p-8 sm:p-10 text-center space-y-3">
-                        <div className="w-14 h-14 rounded-2xl bg-rose-500/15 border border-rose-500/35 flex items-center justify-center mx-auto text-rose-600 dark:text-rose-300">
-                          <ShieldAlert className="w-7 h-7" />
-                        </div>
-                        <span className="inline-flex px-2.5 py-0.5 rounded-full font-mono text-xs font-semibold bg-rose-500/15 text-rose-700 dark:text-rose-200 border border-rose-500/30">
+                      <div className="rounded-3xl vault-glass border-rose-500/35 p-8 sm:p-12 text-center space-y-4">
+                        <ForbiddenIllustration />
+                        <span className={`inline-flex px-3 py-1 rounded-full font-mono text-xs font-semibold border ${SEMANTIC_BADGE.revoked}`}>
                           403 • FORBIDDEN
                         </span>
-                        <h2 className="text-xl font-semibold">Admin Access Required</h2>
+                        <h2 className="text-xl sm:text-2xl font-bold">Admin Access Required</h2>
                         <p className="text-sm text-[var(--text-muted)] max-w-md mx-auto">
                           Only administrators can inspect the global system-wide audit ledger.
                         </p>
                         <button
                           type="button"
                           onClick={() => navigate('/')}
-                          className="min-h-11 px-5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-medium cursor-pointer"
+                          className="min-h-11 px-5 py-2.5 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 hover:brightness-110 text-white text-sm font-medium cursor-pointer"
                         >
                           Return to My Documents
                         </button>
@@ -1106,21 +1266,19 @@ export function App() {
                 )}
 
                 {route.kind === 'notFound' && (
-                  <div className="rounded-2xl vault-glass p-8 sm:p-10 text-center space-y-3">
-                    <div className="w-14 h-14 rounded-2xl bg-indigo-500/15 border border-indigo-500/30 flex items-center justify-center mx-auto text-indigo-600 dark:text-cyan-300">
-                      <Menu className="w-7 h-7" />
-                    </div>
-                    <span className="inline-flex px-2.5 py-0.5 rounded-full font-mono text-xs font-semibold bg-indigo-500/15 text-indigo-700 dark:text-indigo-200 border border-indigo-500/30">
+                  <div className="rounded-3xl vault-glass p-8 sm:p-12 text-center space-y-4">
+                    <NotFoundIllustration />
+                    <span className="inline-flex px-3 py-1 rounded-full font-mono text-xs font-semibold bg-indigo-500/15 text-indigo-800 dark:text-indigo-200 border border-indigo-500/30">
                       404 • NOT FOUND
                     </span>
-                    <h2 className="text-xl font-semibold">Page Not Found</h2>
+                    <h2 className="text-xl sm:text-2xl font-bold">Page Not Found</h2>
                     <p className="text-sm text-[var(--text-muted)] max-w-md mx-auto">
                       The requested vault route does not exist.
                     </p>
                     <button
                       type="button"
                       onClick={() => navigate('/')}
-                      className="min-h-11 px-5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-medium cursor-pointer"
+                      className="min-h-11 px-5 py-2.5 rounded-xl bg-gradient-to-r from-indigo-600 to-cyan-600 hover:brightness-110 text-white text-sm font-medium cursor-pointer"
                     >
                       Go Home
                     </button>
@@ -1136,7 +1294,7 @@ export function App() {
             type="button"
             onClick={() => setShowUpload(true)}
             aria-label="Upload Document"
-            className="md:hidden fixed right-4 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] z-40 w-14 h-14 rounded-2xl bg-gradient-to-r from-indigo-600 via-violet-600 to-cyan-600 text-white shadow-xl flex items-center justify-center cursor-pointer"
+            className="md:hidden fixed right-4 bottom-[calc(4.75rem+env(safe-area-inset-bottom))] z-40 w-14 h-14 rounded-2xl bg-gradient-to-r from-indigo-600 via-violet-600 to-cyan-600 text-white shadow-xl flex items-center justify-center cursor-pointer"
           >
             <Plus className="w-6 h-6" />
           </motion.button>
@@ -1154,14 +1312,19 @@ export function App() {
                   key={item.path}
                   type="button"
                   onClick={() => navigate(item.path)}
-                  className={`min-h-11 min-w-11 flex-1 flex flex-col items-center justify-center gap-0.5 rounded-xl text-xs font-medium cursor-pointer ${
-                    active
-                      ? 'text-indigo-700 dark:text-cyan-400'
-                      : 'text-[var(--text-muted)]'
+                  className={`relative min-h-11 min-w-11 flex-1 flex flex-col items-center justify-center gap-0.5 rounded-xl text-xs font-medium cursor-pointer ${
+                    active ? 'text-indigo-700 dark:text-cyan-300' : 'text-[var(--text-muted)]'
                   }`}
                 >
-                  <Icon className="w-4 h-4" />
-                  <span>{item.short}</span>
+                  {active && (
+                    <motion.span
+                      layoutId="mobile-active-pill"
+                      className="absolute inset-x-2 inset-y-0.5 rounded-xl bg-indigo-500/15 border border-indigo-500/30"
+                      transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+                    />
+                  )}
+                  <Icon className="w-4 h-4 relative z-10" />
+                  <span className="relative z-10">{item.short}</span>
                 </button>
               );
             })}
@@ -1203,9 +1366,14 @@ export function App() {
             >
               <div className="p-6 space-y-4">
                 <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-xl bg-rose-500/15 border border-rose-500/35 flex items-center justify-center text-rose-600 dark:text-rose-300 shrink-0">
+                  <motion.div
+                    initial={{ scale: 0.85 }}
+                    animate={{ scale: [1, 1.08, 1] }}
+                    transition={{ duration: 0.45 }}
+                    className="w-11 h-11 rounded-xl bg-rose-500/15 border border-rose-500/35 flex items-center justify-center text-rose-600 dark:text-rose-300 shrink-0"
+                  >
                     <Trash2 className="w-5 h-5" />
-                  </div>
+                  </motion.div>
                   <div>
                     <h2 id="delete-confirm-title" className="text-base font-semibold">
                       Delete Document Permanently?
@@ -1215,7 +1383,7 @@ export function App() {
                     </p>
                   </div>
                 </div>
-                <div className="p-3 rounded-xl bg-[var(--surface-2)] text-xs font-medium truncate">
+                <div className="p-3 rounded-xl bg-[var(--surface-2)] border border-[var(--border-subtle)] text-xs font-medium truncate">
                   {deleteTarget.title}
                 </div>
                 <div className="flex justify-end gap-2">

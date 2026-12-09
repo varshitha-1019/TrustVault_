@@ -2,15 +2,19 @@ import { useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
 import {
   ArrowLeft,
+  Check,
+  Copy,
   Download,
   Eye,
+  FileText,
   FileWarning,
   Lock,
-  ShieldAlert,
   ShieldCheck,
 } from 'lucide-react';
 import { api, ApiError } from '../api';
 import type { AccessLevel, DocumentDetail } from '../types';
+import { accessLevelBadgeClass, formatBytes, getFileTypeVisual, SEMANTIC_BADGE } from '../uiUtils';
+import { BrokenLinkIllustration } from './Illustrations';
 
 interface DocumentViewPageProps {
   docId?: string;
@@ -35,6 +39,7 @@ export function DocumentViewPage({
   const [textContent, setTextContent] = useState<string | null>(null);
   const [objectUrl, setObjectUrl] = useState<string | null>(null);
   const [servedMime, setServedMime] = useState<string>('application/octet-stream');
+  const [copiedHash, setCopiedHash] = useState(false);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -111,7 +116,7 @@ export function DocumentViewPage({
     return (
       <div className="space-y-4">
         <div className="h-11 w-40 rounded-xl bg-slate-200 dark:bg-white/5 animate-pulse" />
-        <div className="h-28 rounded-2xl bg-slate-200 dark:bg-white/5 animate-pulse" />
+        <div className="h-32 rounded-2xl bg-slate-200 dark:bg-white/5 animate-pulse" />
         <div className="h-80 rounded-2xl bg-slate-200 dark:bg-white/5 animate-pulse" />
       </div>
     );
@@ -122,15 +127,13 @@ export function DocumentViewPage({
       <motion.div
         initial={{ opacity: 0, y: 12 }}
         animate={{ opacity: 1, y: 0 }}
-        className="rounded-2xl vault-glass border-rose-500/35 p-8 sm:p-10 text-center space-y-4"
+        className="rounded-3xl vault-glass border-rose-500/35 p-8 sm:p-12 text-center space-y-4"
       >
-        <div className="w-16 h-16 rounded-2xl bg-rose-500/15 border border-rose-500/35 flex items-center justify-center mx-auto text-rose-600 dark:text-rose-300">
-          <ShieldAlert className="w-8 h-8" />
-        </div>
-        <span className="inline-flex px-2.5 py-0.5 rounded-full font-mono text-xs font-semibold bg-rose-500/15 text-rose-700 dark:text-rose-200 border border-rose-500/30">
+        <BrokenLinkIllustration />
+        <span className={`inline-flex px-3 py-1 rounded-full font-mono text-xs font-semibold border ${SEMANTIC_BADGE.revoked}`}>
           404 • ACCESS REMOVED OR UNAVAILABLE
         </span>
-        <h2 className="text-xl font-semibold">Access removed or document unavailable</h2>
+        <h2 className="text-xl sm:text-2xl font-bold">Access removed or document unavailable</h2>
         <p className="text-sm text-[var(--text-muted)] max-w-md mx-auto">
           {errorMsg ||
             'This document does not exist, was deleted by its owner, or your access was revoked.'}
@@ -138,13 +141,22 @@ export function DocumentViewPage({
         <button
           type="button"
           onClick={onBack}
-          className="min-h-11 inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-slate-900 dark:bg-white/10 hover:bg-slate-800 dark:hover:bg-white/15 text-white text-sm font-medium cursor-pointer"
+          className="min-h-11 inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 hover:brightness-110 text-white text-sm font-medium cursor-pointer"
         >
           <ArrowLeft className="w-4 h-4" />
           Back to Vault
         </button>
       </motion.div>
     );
+  }
+
+  const fileVisual = getFileTypeVisual(doc.mime_type, doc.original_filename);
+
+  async function copySha() {
+    if (!doc) return;
+    await navigator.clipboard.writeText(doc.sha256);
+    setCopiedHash(true);
+    setTimeout(() => setCopiedHash(false), 1800);
   }
 
   return (
@@ -166,7 +178,7 @@ export function DocumentViewPage({
         {canDownload && (
           <a
             href={api.downloadUrl(doc.id, shareToken)}
-            className="min-h-11 inline-flex items-center gap-2 px-5 py-2 rounded-xl bg-gradient-to-r from-indigo-600 via-violet-600 to-cyan-600 hover:brightness-110 text-white text-sm font-medium shadow-lg"
+            className="min-h-11 inline-flex items-center gap-2 px-5 py-2 rounded-xl bg-gradient-to-r from-indigo-600 via-violet-600 to-cyan-600 hover:brightness-110 text-white text-sm font-medium shadow-lg tv-btn-sheen"
           >
             <Download className="w-4 h-4" />
             Download File
@@ -174,41 +186,74 @@ export function DocumentViewPage({
         )}
       </div>
 
-      {/* Metadata card */}
-      <div className="rounded-2xl vault-glass p-4 sm:p-5 space-y-4">
+      {/* Metadata & Big Permission Badge */}
+      <div className="rounded-3xl vault-glass p-4 sm:p-6 space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2.5">
-              <h2 className="text-lg sm:text-xl font-semibold break-words">{doc.title}</h2>
-              {accessLevel === 'view' ? (
-                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-medium bg-amber-500/15 text-amber-800 dark:text-amber-200 border border-amber-500/35">
-                  <Eye className="w-3.5 h-3.5" />
-                  VIEW ONLY
-                </span>
-              ) : (
-                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-medium bg-emerald-500/15 text-emerald-800 dark:text-emerald-200 border border-emerald-500/35">
-                  <ShieldCheck className="w-3.5 h-3.5" />
-                  {accessLevel === 'owner' ? 'OWNER' : 'CAN DOWNLOAD'}
-                </span>
-              )}
+          <div className="flex items-start gap-3 min-w-0">
+            <div
+              className={`w-12 h-12 rounded-2xl border flex items-center justify-center shrink-0 ${fileVisual.iconBoxClass}`}
+            >
+              <FileText className="w-6 h-6" />
             </div>
-            <p className="text-xs text-[var(--text-muted)] mt-1 break-all">
-              {doc.original_filename} • {(doc.size_bytes / 1024).toFixed(1)} KB • Sniffed MIME:{' '}
-              <span className="font-mono">{doc.mime_type}</span>
-            </p>
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-lg sm:text-xl font-bold break-words">{doc.title}</h2>
+                <span className={`font-mono text-[11px] font-semibold px-2 py-0.5 rounded-lg border ${fileVisual.chipClass}`}>
+                  {fileVisual.shortLabel}
+                </span>
+              </div>
+              <p className="text-xs text-[var(--text-muted)] mt-1 break-all">
+                {doc.original_filename} • {formatBytes(doc.size_bytes)}
+              </p>
+            </div>
           </div>
-          <div className="text-xs text-[var(--text-muted)] sm:text-right shrink-0">
-            <div>Owner: {doc.owner_email}</div>
-            <div className="font-mono text-xs mt-0.5">ID: {doc.id.slice(0, 12)}…</div>
+
+          {/* Big Semantic Permission Badge */}
+          <div
+            className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-2xl text-xs font-bold tracking-wide border shrink-0 self-start sm:self-center ${accessLevelBadgeClass(
+              accessLevel
+            )}`}
+          >
+            {accessLevel === 'view' ? (
+              <Eye className="w-4 h-4" />
+            ) : (
+              <ShieldCheck className="w-4 h-4" />
+            )}
+            {accessLevel === 'owner'
+              ? 'OWNER ACCESS'
+              : accessLevel === 'download'
+                ? 'DOWNLOAD ENABLED'
+                : 'VIEW ONLY'}
           </div>
         </div>
 
-        <div className="text-xs font-mono px-3 py-2 rounded-xl bg-[var(--surface-2)] border border-[var(--border-subtle)] text-[var(--text-secondary)] break-all">
-          SHA-256: {doc.sha256}
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+          <div className="p-3 rounded-xl bg-[var(--surface-2)] border border-[var(--border-subtle)]">
+            <div className="text-[11px] uppercase tracking-wider text-[var(--text-muted)]">Owner</div>
+            <div className="text-xs font-medium mt-0.5 truncate">{doc.owner_email}</div>
+          </div>
+          <div className="p-3 rounded-xl bg-[var(--surface-2)] border border-[var(--border-subtle)]">
+            <div className="text-[11px] uppercase tracking-wider text-[var(--text-muted)]">Sniffed MIME</div>
+            <div className="text-xs font-mono mt-0.5 truncate">{doc.mime_type}</div>
+          </div>
+          <div className="p-3 rounded-xl bg-[var(--surface-2)] border border-[var(--border-subtle)] flex items-center justify-between gap-2">
+            <div className="min-w-0">
+              <div className="text-[11px] uppercase tracking-wider text-[var(--text-muted)]">SHA-256 Digest</div>
+              <div className="text-xs font-mono mt-0.5 truncate">{doc.sha256.slice(0, 18)}…</div>
+            </div>
+            <button
+              type="button"
+              onClick={copySha}
+              aria-label="Copy SHA-256 digest"
+              className="min-h-11 min-w-11 inline-flex items-center justify-center rounded-xl hover:bg-[var(--bg-elevated)] cursor-pointer shrink-0"
+            >
+              {copiedHash ? <Check className="w-4 h-4 text-emerald-500" /> : <Copy className="w-4 h-4" />}
+            </button>
+          </div>
         </div>
 
         {accessLevel === 'view' && (
-          <div className="flex items-center gap-2 px-3.5 py-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-800 dark:text-amber-200">
+          <div className="flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl bg-cyan-500/10 border border-cyan-500/30 text-xs text-cyan-900 dark:text-cyan-200">
             <Lock className="w-4 h-4 shrink-0" />
             <span>
               Viewing as {viewerEmail}. Server-side download endpoints return 403 Forbidden for VIEW-only access.
@@ -217,45 +262,56 @@ export function DocumentViewPage({
         )}
       </div>
 
-      {/* Preview pane */}
-      <div className="rounded-2xl vault-glass p-4 sm:p-6 min-h-[340px]">
-        {textContent !== null ? (
-          <pre className="whitespace-pre-wrap break-words font-mono text-xs leading-relaxed p-4 rounded-xl bg-[var(--surface-2)] border border-[var(--border-subtle)] max-h-[60vh] overflow-auto">
-            {textContent}
-          </pre>
-        ) : objectUrl && servedMime.startsWith('image/') ? (
-          <div className="flex items-center justify-center min-h-[320px]">
-            <img
-              src={objectUrl}
-              alt={doc.title}
-              className="max-h-[60vh] max-w-full rounded-xl border border-[var(--border-subtle)] object-contain"
+      {/* Preview Frame */}
+      <div className="rounded-3xl vault-glass overflow-hidden border border-[var(--border-strong)]">
+        <div className="px-4 py-2.5 border-b border-[var(--border-subtle)] bg-[var(--surface-2)] flex items-center justify-between gap-2 text-xs">
+          <span className="font-mono text-[var(--text-muted)] truncate">
+            preview://{doc.original_filename}
+          </span>
+          <span className="font-mono text-[11px] text-[var(--text-muted)] shrink-0">
+            {servedMime}
+          </span>
+        </div>
+
+        <div className="p-4 sm:p-6 min-h-[340px]">
+          {textContent !== null ? (
+            <pre className="whitespace-pre-wrap break-words font-mono text-xs leading-relaxed p-4 rounded-2xl bg-[var(--surface-2)] border border-[var(--border-subtle)] max-h-[60vh] overflow-auto">
+              {textContent}
+            </pre>
+          ) : objectUrl && servedMime.startsWith('image/') ? (
+            <div className="flex items-center justify-center min-h-[320px]">
+              <img
+                src={objectUrl}
+                alt={doc.title}
+                className="max-h-[60vh] max-w-full rounded-2xl border border-[var(--border-subtle)] object-contain shadow-lg"
+              />
+            </div>
+          ) : objectUrl && servedMime === 'application/pdf' ? (
+            <iframe
+              title={doc.title}
+              src={`${objectUrl}${canDownload ? '' : '#toolbar=0&navpanes=0'}`}
+              className="w-full h-[65vh] rounded-2xl border border-[var(--border-subtle)] bg-white"
             />
-          </div>
-        ) : objectUrl && servedMime === 'application/pdf' ? (
-          <iframe
-            title={doc.title}
-            src={`${objectUrl}${canDownload ? '' : '#toolbar=0&navpanes=0'}`}
-            className="w-full h-[65vh] rounded-xl border border-[var(--border-subtle)] bg-white"
-          />
-        ) : (
-          <div className="h-[300px] flex flex-col items-center justify-center text-center space-y-3">
-            <FileWarning className="w-10 h-10 text-[var(--text-muted)]" />
-            <p className="text-base font-medium">Preview unavailable for this file type</p>
-            <p className="text-xs text-[var(--text-muted)] max-w-sm">
-              MIME type <span className="font-mono">{doc.mime_type}</span> cannot be safely rendered
-              inline in the browser.
-            </p>
-            {canDownload && (
-              <a
-                href={api.downloadUrl(doc.id, shareToken)}
-                className="min-h-11 inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-medium"
-              >
-                <Download className="w-4 h-4" />
-                Download Instead
-              </a>
-            )}
-          </div>
-        )}
+          ) : (
+            <div className="h-[300px] flex flex-col items-center justify-center text-center space-y-3">
+              <FileWarning className="w-10 h-10 text-[var(--text-muted)]" />
+              <p className="text-base font-medium">Preview unavailable for this file type</p>
+              <p className="text-xs text-[var(--text-muted)] max-w-sm">
+                MIME type <span className="font-mono">{doc.mime_type}</span> cannot be safely rendered
+                inline in the browser.
+              </p>
+              {canDownload && (
+                <a
+                  href={api.downloadUrl(doc.id, shareToken)}
+                  className="min-h-11 inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-medium"
+                >
+                  <Download className="w-4 h-4" />
+                  Download Instead
+                </a>
+              )}
+            </div>
+          )}
+        </div>
       </div>
     </motion.div>
   );
