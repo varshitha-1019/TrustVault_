@@ -72,6 +72,11 @@ This log documents key design checkpoints, real mistakes or gaps caught during A
 - **Why it was wrong:** Default library `richColors` styling in light mode was slightly below WCAG 2.1 AA contrast for 13px body text.
 - **What we did:** Added explicit `toastOptions.classNames` (`!bg-emerald-50 !text-emerald-900` in light mode, `!bg-emerald-950 !text-emerald-100` in dark mode) in `client/src/App.tsx`, bringing contrast well above `7:1` in both themes.
 
+## 14. Horizontal Hash-Chain Strip Flagged `scrollable-region-focusable` by `axe-core`
+- **What happened:** When the linked-blocks hash-chain container overflowed horizontally on smaller widths, `axe-core` flagged `scrollable-region-focusable` on `AuditTrailView.tsx`.
+- **Why it was wrong:** An `overflow-x-auto` container with no focusable children cannot be scrolled by keyboard-only users.
+- **What we did:** Added `tabIndex={0}`, `role="region"`, and `aria-label="Recent audit hash-chain blocks"` on the container and tuned the visible block window to 5 recent blocks so desktop `1440px` frames the entire chain cleanly while narrower viewports remain keyboard-scrollable.
+
 ---
 
 ## MY OWN NOTES

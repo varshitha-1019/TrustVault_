@@ -66,7 +66,7 @@ export function AuditTrailView({
   onRefresh,
   title = 'Immutable Audit Trail',
 }: AuditTrailViewProps) {
-  const recentBlocks = [...logs].slice(0, 6).reverse();
+  const recentBlocks = [...logs].slice(0, 5).reverse();
 
   return (
     <div className="space-y-5">
@@ -142,7 +142,12 @@ export function AuditTrailView({
           </div>
 
           {recentBlocks.length > 0 && (
-            <div className="flex items-stretch gap-2 overflow-x-auto pb-1.5 pt-1">
+            <div
+              tabIndex={0}
+              role="region"
+              aria-label="Recent audit hash-chain blocks"
+              className="flex items-stretch gap-2 overflow-x-auto pb-1.5 pt-1 rounded-xl"
+            >
               {recentBlocks.map((block, i) => {
                 const isBrokenBlock = !verification.valid && verification.brokenAtSeq === block.seq;
                 const isAfterBreak =
