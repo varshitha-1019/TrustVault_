@@ -1,5 +1,9 @@
-import { Pool, type PoolClient } from 'pg';
+import { Pool, types, type PoolClient } from 'pg';
 import type { DbAdapter, DbQueryExecutor } from './types.js';
+
+// Parse PostgreSQL INT8 / BIGINT / BIGSERIAL (OID 20) as JS numbers
+// so seq, size_bytes, and COUNT(*) behave identically to SQLite.
+types.setTypeParser(20, (val: string) => Number(val));
 
 function convertPlaceholders(sql: string): string {
   let index = 0;
@@ -48,17 +52,45 @@ export class PostgresAdapter implements DbAdapter {
   private pool: Pool;
   private exec: DbQueryExecutor;
 
-  constructor(connectionString: string) {
+  constructor(
+    private readonly connectionString: string,
+    private readonly schema?: string
+  ) {
+    if (schema && !/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(schema)) {
+      throw new Error(`Invalid PostgreSQL schema identifier: ${schema}`);
+    }
+
+    const isLocal =
+      connectionString.includes('localhost') ||
+      connectionString.includes('127.0.0.1') ||
+      connectionString.includes('sslmode=disable');
+
     this.pool = new Pool({
       connectionString,
-      ssl: connectionString.includes('localhost') || connectionString.includes('127.0.0.1')
-        ? false
-        : { rejectUnauthorized: false },
+      ssl: isLocal ? false : { rejectUnauthorized: false },
+      options: schema ? `-c search_path=${schema},public` : undefined,
     });
     this.exec = makeExecutor(this.pool);
   }
 
   async init(): Promise<void> {
+    if (this.schema) {
+      // Ensure isolated schema exists before setting/using search_path objects
+      const bootstrap = new Pool({
+        connectionString: this.connectionString,
+        ssl:
+          this.connectionString.includes('localhost') ||
+          this.connectionString.includes('127.0.0.1')
+            ? false
+            : { rejectUnauthorized: false },
+      });
+      try {
+        await bootstrap.query(`CREATE SCHEMA IF NOT EXISTS "${this.schema}"`);
+      } finally {
+        await bootstrap.end();
+      }
+    }
+
     await this.pool.query(`
       CREATE TABLE IF NOT EXISTS users (
         id TEXT PRIMARY KEY,
@@ -184,6 +216,10 @@ export class PostgresAdapter implements DbAdapter {
     } finally {
       client.release();
     }
+  }
+
+  async execRaw(sql: string): Promise<void> {
+    await this.pool.query(sql);
   }
 
   async close(): Promise<void> {

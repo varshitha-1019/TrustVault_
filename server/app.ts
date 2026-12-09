@@ -11,7 +11,7 @@ import { createAuditRouter } from './routes/audit.js';
 import { createAuthRouter } from './routes/auth.js';
 import { createDocumentsRouter } from './routes/documents.js';
 import { createDocumentSharesRouter, createShareTokenRouter } from './routes/shares.js';
-import { attachSession, csrfGuard } from './security/auth.js';
+import { attachSession, createCsrfGuard } from './security/auth.js';
 import { hashPassword } from './security/crypto.js';
 import { appendAuditEvent } from './services/audit.js';
 
@@ -46,9 +46,7 @@ export function createApp(db: DbAdapter, config: AppConfig): express.Express {
   const app = express();
 
   app.set('etag', false);
-  if (config.trustProxy) {
-    app.set('trust proxy', 1);
-  }
+  app.set('trust proxy', config.trustProxy);
 
   app.use(
     helmet({
@@ -91,7 +89,7 @@ export function createApp(db: DbAdapter, config: AppConfig): express.Express {
     next();
   });
 
-  app.use('/api', csrfGuard);
+  app.use('/api', createCsrfGuard(config));
   app.use('/api', attachSession(db));
 
   app.get('/api/health', async (_req, res, next) => {

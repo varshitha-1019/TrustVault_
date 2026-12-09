@@ -1,9 +1,11 @@
-import { loadConfig } from './config.js';
+import { loadConfig, validateProductionConfig } from './config.js';
 import { createDatabase } from './db/index.js';
 import { createApp, seedAdminIfConfigured } from './app.js';
 
 async function main() {
   const config = loadConfig();
+  validateProductionConfig(config);
+
   const db = await createDatabase(config);
   await seedAdminIfConfigured(db, config);
 

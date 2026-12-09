@@ -50,8 +50,25 @@ This log documents key design checkpoints, real mistakes or gaps caught during A
 - **Why it was wrong:** Tab switches between `owned` and `shared` should synchronize with the authoritative server state so newly granted shares and revocations reflect immediately in the UI.
 - **What we did:** Updated `useEffect` in `client/src/App.tsx` to depend on `route.kind` for `owned` and `shared` routes, rebuilt the client, and verified Bob sees Alice's share immediately upon switching to `Shared With Me`.
 
+## 10. PostgreSQL `BIGINT`/`BIGSERIAL` Returned Strings Instead of Numbers & `zod`/`vitest` Audit Advisories
+- **What happened:**
+  1. During the PostgreSQL parity audit of `server/db/postgres.ts`, `pg` returns `BIGINT` / `BIGSERIAL` (`OID 20`) columns such as `audit_logs.seq` and `documents.size_bytes` as JavaScript strings by default, which would break strict `===` comparisons (`verification.brokenAtSeq === block.seq`) in `AuditTrailView.tsx`.
+  2. `npm audit` flagged `zod <4.6.6` (High) in production dependencies and `vitest`/`tinypool` (Critical/Moderate) in devDependencies.
+- **Why it was wrong:** Dialect type differences between SQLite integers and `pg` stringified `INT8` columns can cause silent UI or assertion mismatches when switching from local SQLite tests to production PostgreSQL.
+- **What we did:** Added `types.setTypeParser(20, (val) => Number(val))` in `server/db/postgres.ts`, upgraded `zod` to `^4.6.7` and `vitest` to `^5.1.2` (`npm audit` and `npm audit --omit=dev` both now report 0 vulnerabilities), and verified `typecheck`, `test`, and `build` remain green.
+
+## 11. Windows Node 22 `spawnSync('npx.cmd', ...)` Silent `EINVAL` in `scripts/run-pg-tests.mjs`
+- **What happened:** Running `npm run test:pg` exited `1` with no Vitest output because `spawnSync('npx.cmd', ...)` on Windows Node 22 rejects `.cmd` wrappers without `shell: true`.
+- **Why it was wrong:** Invoking `.cmd` shims via `spawnSync` fails cross-platform on modern Node.js.
+- **What we did:** Updated `scripts/run-pg-tests.mjs` to invoke `process.execPath` directly on `node_modules/vitest/vitest.mjs` and surface `result.error`.
+
 ---
 
-## Your Notes & Manual Test Observations
+## MY OWN NOTES
 
-<!-- Add any prompts, manual security test discoveries, or deployment issues you resolved before final submission below. -->
+<!-- Fill in your own observations before submitting, for example:
+- Architecture choices made with the AI (e.g., Vite + Express + SQLite/Postgres instead of a Next.js template) and tradeoffs you evaluated.
+- Any stale-checkout, caching, or UI state confusion you caught while testing manually.
+- Running SQLite-only tests locally before verifying against PostgreSQL (`docker-compose.yml` / Render) and what differences you observed.
+- Live deployment findings from running `node scripts/smoke-live.mjs https://<your-app>.onrender.com`.
+-->

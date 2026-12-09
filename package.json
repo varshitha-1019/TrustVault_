@@ -13,6 +13,7 @@
     "seed:dev": "tsx server/seed.ts",
     "start": "node dist/server/index.js",
     "test": "vitest run",
+    "test:pg": "node scripts/run-pg-tests.mjs",
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.server.json"
   },
   "dependencies": {
@@ -23,7 +24,7 @@
     "multer": "^2.5.0",
     "pg": "^8.13.1",
     "sonner": "^2.0.8",
-    "zod": "^3.24.2"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.0.14",
@@ -45,6 +46,6 @@
     "tailwindcss": "^4.0.14",
     "tsx": "^4.19.3",
     "typescript": "^5.8.2",
-    "vitest": "^3.0.8"
+    "vitest": "^5.1.2"
   }
 }

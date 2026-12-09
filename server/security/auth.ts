@@ -44,44 +44,69 @@ export function clearSessionCookie(res: Response, config: AppConfig): void {
  * Defense-in-depth CSRF guard:
  * 1. Requires the custom X-Requested-With header on all mutating API requests
  *    (simple HTML forms / cross-origin requests cannot attach custom headers).
- * 2. When an Origin header is present, verifies it matches the server Host.
+ * 2. When an Origin header is present, verifies it against APP_ORIGIN (when set)
+ *    or the trusted proxy/server Host (+ X-Forwarded-Proto when trustProxy is enabled).
  */
-export function csrfGuard(req: Request, res: Response, next: NextFunction): void {
-  if (req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS') {
-    next();
-    return;
-  }
+export function createCsrfGuard(config: Pick<AppConfig, 'appOrigin' | 'trustProxy'>) {
+  return (req: Request, res: Response, next: NextFunction): void => {
+    if (req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS') {
+      next();
+      return;
+    }
 
-  const xRequestedWith = req.get('x-requested-with');
-  if (!xRequestedWith || xRequestedWith.trim().length === 0) {
-    res.status(403).json({ error: 'Forbidden: missing X-Requested-With CSRF header' });
-    return;
-  }
+    const xRequestedWith = req.get('x-requested-with');
+    if (!xRequestedWith || xRequestedWith.trim().length === 0) {
+      res.status(403).json({ error: 'Forbidden: missing X-Requested-With CSRF header' });
+      return;
+    }
 
-  const origin = req.get('origin');
-  if (!origin) {
-    next();
-    return;
-  }
+    const origin = req.get('origin');
+    if (!origin) {
+      next();
+      return;
+    }
 
-  const host = req.get('x-forwarded-host') || req.get('host');
-  if (!host) {
-    res.status(403).json({ error: 'Forbidden: missing host header' });
-    return;
-  }
+    let parsedOrigin: URL;
+    try {
+      parsedOrigin = new URL(origin);
+    } catch {
+      res.status(403).json({ error: 'Forbidden: invalid origin header' });
+      return;
+    }
 
-  try {
-    const parsedOrigin = new URL(origin);
+    if (config.appOrigin) {
+      if (parsedOrigin.origin !== config.appOrigin) {
+        res.status(403).json({ error: 'Forbidden: origin does not match APP_ORIGIN' });
+        return;
+      }
+      next();
+      return;
+    }
+
+    const forwardedHost = config.trustProxy
+      ? req.get('x-forwarded-host')?.split(',')[0]?.trim()
+      : undefined;
+    const host = forwardedHost || req.get('host');
+    if (!host) {
+      res.status(403).json({ error: 'Forbidden: missing host header' });
+      return;
+    }
+
     if (parsedOrigin.host !== host) {
       res.status(403).json({ error: 'Forbidden: cross-origin state mutation rejected' });
       return;
     }
-  } catch {
-    res.status(403).json({ error: 'Forbidden: invalid origin header' });
-    return;
-  }
 
-  next();
+    if (config.trustProxy) {
+      const forwardedProto = req.get('x-forwarded-proto')?.split(',')[0]?.trim().toLowerCase();
+      if (forwardedProto && parsedOrigin.protocol !== `${forwardedProto}:`) {
+        res.status(403).json({ error: 'Forbidden: origin protocol mismatch behind proxy' });
+        return;
+      }
+    }
+
+    next();
+  };
 }
 
 export function attachSession(db: DbAdapter) {

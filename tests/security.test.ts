@@ -1,11 +1,18 @@
+import crypto from 'node:crypto';
+import { Pool } from 'pg';
 import request from 'supertest';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createApp, seedAdminIfConfigured } from '../server/app.js';
-import type { AppConfig } from '../server/config.js';
+import { validateProductionConfig, type AppConfig } from '../server/config.js';
 import { createDatabase } from '../server/db/index.js';
+import { PostgresAdapter } from '../server/db/postgres.js';
 import { SqliteAdapter } from '../server/db/sqlite.js';
 import type { DbAdapter } from '../server/db/types.js';
 import { verifyAuditChain } from '../server/services/audit.js';
+
+const IS_PG_SUITE = process.env.TEST_PG === 'true';
+const PG_URL =
+  process.env.DATABASE_URL?.trim() || 'postgres://postgres:postgres@localhost:5432/trustvault';
 
 function makeTestConfig(overrides?: Partial<AppConfig>): AppConfig {
   return {
@@ -13,6 +20,7 @@ function makeTestConfig(overrides?: Partial<AppConfig>): AppConfig {
     nodeEnv: 'test',
     isProduction: false,
     dataDir: './data-test',
+    databaseUrl: IS_PG_SUITE ? PG_URL : undefined,
     sessionTtlHours: 24,
     maxUploadBytes: 1024 * 1024, // 1 MB in tests for fast oversized upload test
     trustProxy: false,
@@ -29,19 +37,41 @@ function makeTestConfig(overrides?: Partial<AppConfig>): AppConfig {
 
 const CSRF = { 'X-Requested-With': 'TrustVault' };
 
-describe('TrustVault Security Guarantees & Hardening (G1-G5)', () => {
+describe(`TrustVault Security Guarantees & Hardening [${IS_PG_SUITE ? 'postgres' : 'sqlite'}]`, () => {
   let db: DbAdapter;
   let app: ReturnType<typeof createApp>;
+  let pgSchema: string | undefined;
 
   beforeEach(async () => {
     const config = makeTestConfig();
-    db = await createDatabase(config, ':memory:');
+    if (IS_PG_SUITE) {
+      pgSchema = `tv_test_${crypto.randomBytes(6).toString('hex')}`;
+      const pgAdapter = new PostgresAdapter(PG_URL, pgSchema);
+      await pgAdapter.init();
+      // Verify idempotency of migrations/init
+      await pgAdapter.init();
+      db = pgAdapter;
+    } else {
+      db = await createDatabase(config, ':memory:');
+      await db.init();
+    }
     await seedAdminIfConfigured(db, config);
     app = createApp(db, config);
   });
 
   afterEach(async () => {
-    await db.close();
+    if (db) {
+      await db.close();
+    }
+    if (IS_PG_SUITE && pgSchema && db) {
+      const cleanup = new Pool({ connectionString: PG_URL });
+      try {
+        await cleanup.query(`DROP SCHEMA IF EXISTS "${pgSchema}" CASCADE`);
+      } finally {
+        await cleanup.end();
+      }
+      pgSchema = undefined;
+    }
   });
 
   async function signupUser(email: string, name: string, password = 'StrongPassword123!') {
@@ -90,7 +120,6 @@ describe('TrustVault Security Guarantees & Hardening (G1-G5)', () => {
   }
 
   it('rejects mass assignment, enforces session expiry/tampering/logout, and sets security headers', async () => {
-    // Mass assignment on signup must be rejected by zod .strict()
     const massAssign = await request(app)
       .post('/api/auth/signup')
       .set(CSRF)
@@ -102,7 +131,6 @@ describe('TrustVault Security Guarantees & Hardening (G1-G5)', () => {
       });
     expect(massAssign.status).toBe(400);
 
-    // Valid signup always creates role='user'
     const agent = request.agent(app);
     const signupRes = await agent
       .post('/api/auth/signup')
@@ -115,7 +143,6 @@ describe('TrustVault Security Guarantees & Hardening (G1-G5)', () => {
     expect(signupRes.status).toBe(201);
     expect(signupRes.body.user.role).toBe('user');
 
-    // Verify security headers
     const health = await request(app).get('/api/health');
     expect(health.headers['x-frame-options']).toBe('DENY');
     expect(health.headers['referrer-policy']).toBe('no-referrer');
@@ -127,19 +154,16 @@ describe('TrustVault Security Guarantees & Hardening (G1-G5)', () => {
     expect(rawCookies[0]).toContain('HttpOnly');
     expect(rawCookies[0]).toContain('SameSite=Lax');
 
-    // Tampered cookie -> 401
     expect(
       (await request(app).get('/api/auth/me').set('Cookie', 'tv_session=tampered_token_xyz')).status
     ).toBe(401);
 
-    // Expired session in DB -> 401
     await db.run('UPDATE sessions SET expires_at = ? WHERE user_id = ?', [
       '2000-01-01T00:00:00.000Z',
       signupRes.body.user.id,
     ]);
     expect((await request(app).get('/api/auth/me').set('Cookie', sessionCookie)).status).toBe(401);
 
-    // Fresh login then logout invalidates cookie server-side
     const loginRes = await agent
       .post('/api/auth/login')
       .set(CSRF)
@@ -158,7 +182,6 @@ describe('TrustVault Security Guarantees & Hardening (G1-G5)', () => {
 
     const doc = await uploadDoc(alice.agent, 'merger.txt', 'Top Secret Merger Plan');
 
-    // Carol's lists never leak Alice's document
     expect((await carol.agent.get('/api/documents/owned')).body.documents).toHaveLength(0);
     expect((await carol.agent.get('/api/documents/shared')).body.documents).toHaveLength(0);
 
@@ -168,7 +191,6 @@ describe('TrustVault Security Guarantees & Hardening (G1-G5)', () => {
     const notFoundRes = await carol.agent.get(`/api/documents/${fakeUuid}`);
     expect(notFoundRes.status).toBe(404);
 
-    // Carol gets identical 404 body on view, download, share, audit, delete, and altered UUID
     const endpoints = [
       await carol.agent.get(`/api/documents/${doc.id}`),
       await carol.agent.get(`/api/documents/${doc.id}/view`),
@@ -204,23 +226,19 @@ describe('TrustVault Security Guarantees & Hardening (G1-G5)', () => {
     expect(shareRes.status).toBe(201);
     const oldToken = shareRes.body.share.share_token as string;
 
-    // Bob accesses via direct ID & share token
     expect((await bob.agent.get(`/api/documents/${doc.id}/view`)).status).toBe(200);
     expect((await bob.agent.get(`/api/documents/${doc.id}/download`)).status).toBe(200);
     expect((await bob.agent.get(`/api/shares/token/${oldToken}/view`)).status).toBe(200);
     expect((await bob.agent.get(`/api/shares/token/${oldToken}/download`)).status).toBe(200);
 
-    // Carol using Bob's token gets identical 404
     expect((await carol.agent.get(`/api/shares/token/${oldToken}`)).status).toBe(404);
     expect((await carol.agent.get(`/api/shares/token/${oldToken}/view`)).status).toBe(404);
 
-    // Alice revokes Bob
     const revokeRes = await alice.agent
       .delete(`/api/documents/${doc.id}/shares/${bob.user.id}`)
       .set(CSRF);
     expect(revokeRes.status).toBe(200);
 
-    // Every path returns identical 404 immediately
     for (const res of [
       await bob.agent.get(`/api/documents/${doc.id}`),
       await bob.agent.get(`/api/documents/${doc.id}/view`),
@@ -235,7 +253,6 @@ describe('TrustVault Security Guarantees & Hardening (G1-G5)', () => {
 
     expect((await bob.agent.get('/api/documents/shared')).body.documents).toHaveLength(0);
 
-    // Re-sharing generates a new token; old revoked token stays dead
     const reshareRes = await alice.agent
       .post(`/api/documents/${doc.id}/shares`)
       .set(CSRF)
@@ -261,13 +278,11 @@ describe('TrustVault Security Guarantees & Hardening (G1-G5)', () => {
       .send({ email: 'bob@company.com', permission: 'view' });
     const shareToken = shareRes.body.share.share_token as string;
 
-    // VIEW: view 200, download 403
     expect((await bob.agent.get(`/api/documents/${doc.id}/view`)).status).toBe(200);
     expect((await bob.agent.get(`/api/shares/token/${shareToken}/view`)).status).toBe(200);
     expect((await bob.agent.get(`/api/documents/${doc.id}/download`)).status).toBe(403);
     expect((await bob.agent.get(`/api/shares/token/${shareToken}/download`)).status).toBe(403);
 
-    // Bob at VIEW or DOWNLOAD cannot share, change permission, revoke, or delete
     expect(
       (
         await bob.agent
@@ -277,7 +292,6 @@ describe('TrustVault Security Guarantees & Hardening (G1-G5)', () => {
       ).status
     ).toBe(404);
 
-    // Upgrade Bob to DOWNLOAD -> both 200
     const upgradeRes = await alice.agent
       .post(`/api/documents/${doc.id}/shares`)
       .set(CSRF)
@@ -286,7 +300,6 @@ describe('TrustVault Security Guarantees & Hardening (G1-G5)', () => {
     expect((await bob.agent.get(`/api/documents/${doc.id}/view`)).status).toBe(200);
     expect((await bob.agent.get(`/api/documents/${doc.id}/download`)).status).toBe(200);
 
-    // Even at DOWNLOAD, Bob cannot share, revoke, or delete
     expect(
       (
         await bob.agent
@@ -313,19 +326,14 @@ describe('TrustVault Security Guarantees & Hardening (G1-G5)', () => {
       .set(CSRF)
       .send({ email: 'bob@company.com', permission: 'view' });
 
-    // Non-admins refused on /api/audit and /api/audit/export
     expect((await alice.agent.get('/api/audit')).status).toBe(403);
     expect((await alice.agent.get('/api/audit/export')).status).toBe(403);
-
-    // Carol refused on document audit
     expect((await carol.agent.get(`/api/documents/${doc.id}/audit`)).status).toBe(404);
 
-    // Owner Alice can read GET /api/documents/:id/audit
     const ownerDocAudit = await alice.agent.get(`/api/documents/${doc.id}/audit`);
     expect(ownerDocAudit.status).toBe(200);
     expect(ownerDocAudit.body.logs.length).toBeGreaterThanOrEqual(2);
 
-    // Admin can list paginated/filtered audit & export CSV
     const adminAudit = await admin.agent.get('/api/audit?page=1&limit=5&action=share&user=bob');
     expect(adminAudit.status).toBe(200);
     expect(adminAudit.body.pagination.limit).toBe(5);
@@ -336,17 +344,14 @@ describe('TrustVault Security Guarantees & Hardening (G1-G5)', () => {
     expect(csvRes.headers['content-type']).toContain('text/csv');
     expect(csvRes.text).toContain('bob@company.com');
 
-    // Admin can revoke share & delete document per G4
     expect(
       (await admin.agent.delete(`/api/documents/${doc.id}/shares/${bob.user.id}`).set(CSRF)).status
     ).toBe(200);
     expect((await admin.agent.delete(`/api/documents/${doc.id}`).set(CSRF)).status).toBe(200);
 
-    // Deleted document returns identical 404 to everyone
     expect((await alice.agent.get(`/api/documents/${doc.id}/download`)).status).toBe(404);
     expect((await bob.agent.get(`/api/documents/${doc.id}/view`)).status).toBe(404);
 
-    // Audit trail survives deletion for owner & admin
     const auditAfterDel = await alice.agent.get(`/api/documents/${doc.id}/audit`);
     expect(auditAfterDel.status).toBe(200);
     expect(
@@ -373,16 +378,13 @@ describe('TrustVault Security Guarantees & Hardening (G1-G5)', () => {
         uploadDoc(alice.agent, `batch-${i}.txt`, `Batch content ${i}`)
       )
     );
-    await Promise.all(
-      parallelDocs.map((d) => alice.agent.get(`/api/documents/${d.id}/view`))
-    );
+    await Promise.all(parallelDocs.map((d) => alice.agent.get(`/api/documents/${d.id}/view`)));
 
     const verifyOk = await alice.agent.get('/api/audit/verify');
     expect(verifyOk.status).toBe(200);
     expect(verifyOk.body.verification.valid).toBe(true);
     expect(verifyOk.body.verification.checkedCount).toBeGreaterThanOrEqual(55);
 
-    // Exactly one row per core action on `doc`
     const docAudit = await alice.agent.get(`/api/documents/${doc.id}/audit`);
     const actions = (docAudit.body.logs as Array<{ action: string }>).map((l) => l.action);
     expect(actions.filter((a) => a === 'upload')).toHaveLength(1);
@@ -391,19 +393,26 @@ describe('TrustVault Security Guarantees & Hardening (G1-G5)', () => {
     expect(actions.filter((a) => a === 'download')).toHaveLength(1);
     expect(actions.filter((a) => a === 'revoke')).toHaveLength(1);
 
-    // App rejects PUT/PATCH/DELETE on /api/audit*
     expect((await alice.agent.put('/api/audit').set(CSRF)).status).toBe(405);
     expect((await alice.agent.patch('/api/audit').set(CSRF)).status).toBe(405);
     expect((await alice.agent.delete('/api/audit').set(CSRF)).status).toBe(405);
 
-    // DB triggers reject UPDATE and DELETE
     await expect(db.run("UPDATE audit_logs SET action = 'hacked' WHERE seq = 3")).rejects.toThrow(
       /append-only/i
     );
     await expect(db.run('DELETE FROM audit_logs WHERE seq = 3')).rejects.toThrow(/append-only/i);
 
-    // Simulate a DB superuser bypassing triggers: drop trigger, tamper row seq=3, verify /api/audit/verify catches seq=3
-    if (db instanceof SqliteAdapter) {
+    if (db instanceof PostgresAdapter) {
+      await expect(db.run('TRUNCATE TABLE audit_logs')).rejects.toThrow(/append-only/i);
+
+      // Superuser trigger-bypass tamper simulation
+      await db.execRaw('DROP TRIGGER prevent_audit_update ON audit_logs;');
+      await db.run("UPDATE audit_logs SET action = 'tampered' WHERE seq = 3");
+      const verifyTampered = await alice.agent.get('/api/audit/verify');
+      expect(verifyTampered.status).toBe(200);
+      expect(verifyTampered.body.verification.valid).toBe(false);
+      expect(verifyTampered.body.verification.brokenAtSeq).toBe(3);
+    } else if (db instanceof SqliteAdapter) {
       db.execRaw('DROP TRIGGER prevent_audit_update;');
       await db.run("UPDATE audit_logs SET action = 'tampered' WHERE seq = 3");
       const verifyTampered = await alice.agent.get('/api/audit/verify');
@@ -417,10 +426,63 @@ describe('TrustVault Security Guarantees & Hardening (G1-G5)', () => {
     }
   });
 
-  it('extras: enforces 413 cap, magic-byte MIME sniffing, traversal sanitization, XSS neutralization, CSRF header, and rate limit', async () => {
-    // Rate limit test with tighter config
+  if (IS_PG_SUITE) {
+    it('Postgres REVOKE role hardening blocks UPDATE, DELETE, and TRUNCATE on audit_logs', async () => {
+      const roleName = `tv_app_${crypto.randomBytes(4).toString('hex')}`;
+      const rolePass = 'RestrictedRole!2026';
+      const pgDb = db as PostgresAdapter;
+
+      await pgDb.execRaw(`
+        DO $$
+        BEGIN
+          IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = '${roleName}') THEN
+            CREATE ROLE ${roleName} LOGIN PASSWORD '${rolePass}';
+          END IF;
+        END $$;
+        GRANT USAGE ON SCHEMA "${pgSchema}" TO ${roleName};
+        GRANT SELECT, INSERT ON TABLE "${pgSchema}".audit_logs TO ${roleName};
+        REVOKE UPDATE, DELETE, TRUNCATE ON TABLE "${pgSchema}".audit_logs FROM ${roleName};
+        GRANT USAGE, SELECT ON SEQUENCE "${pgSchema}".audit_logs_seq_seq TO ${roleName};
+      `);
+
+      const restrictedUrl = new URL(PG_URL);
+      restrictedUrl.username = roleName;
+      restrictedUrl.password = rolePass;
+
+      const restrictedPool = new Pool({
+        connectionString: restrictedUrl.toString(),
+        options: `-c search_path=${pgSchema}`,
+      });
+
+      try {
+        await expect(
+          restrictedPool.query("UPDATE audit_logs SET action = 'tampered' WHERE seq = 1")
+        ).rejects.toThrow(/permission denied/i);
+        await expect(restrictedPool.query('DELETE FROM audit_logs WHERE seq = 1')).rejects.toThrow(
+          /permission denied/i
+        );
+        await expect(restrictedPool.query('TRUNCATE TABLE audit_logs')).rejects.toThrow(
+          /permission denied/i
+        );
+      } finally {
+        await restrictedPool.end();
+        await pgDb.execRaw(`
+          REVOKE ALL ON ALL TABLES IN SCHEMA "${pgSchema}" FROM ${roleName};
+          REVOKE ALL ON ALL SEQUENCES IN SCHEMA "${pgSchema}" FROM ${roleName};
+          REVOKE USAGE ON SCHEMA "${pgSchema}" FROM ${roleName};
+          DROP ROLE IF EXISTS ${roleName};
+        `);
+      }
+    });
+  }
+
+  it('extras: enforces 413 cap, magic-byte MIME sniffing, traversal sanitization, XSS neutralization, SQLi safety, CSRF, and rate limit', async () => {
     const limitedConfig = makeTestConfig({ authRateLimitMax: 3, authRateLimitWindowMs: 60_000 });
-    const limitedDb = await createDatabase(limitedConfig, ':memory:');
+    const limitedSchema = IS_PG_SUITE ? `tv_rl_${crypto.randomBytes(5).toString('hex')}` : undefined;
+    const limitedDb = IS_PG_SUITE
+      ? new PostgresAdapter(PG_URL, limitedSchema)
+      : await createDatabase(limitedConfig, ':memory:');
+    await limitedDb.init();
     const limitedApp = createApp(limitedDb, limitedConfig);
     try {
       for (let i = 0; i < 3; i++) {
@@ -437,9 +499,21 @@ describe('TrustVault Security Guarantees & Hardening (G1-G5)', () => {
       expect(rateLimited.status).toBe(429);
     } finally {
       await limitedDb.close();
+      if (IS_PG_SUITE && limitedSchema) {
+        const cleanup = new Pool({ connectionString: PG_URL });
+        await cleanup.query(`DROP SCHEMA IF EXISTS "${limitedSchema}" CASCADE`);
+        await cleanup.end();
+      }
     }
 
     const alice = await signupUser('alice@company.com', 'Alice');
+
+    // SQL injection payload in login & query filters stays parameterized and safe
+    const sqliLogin = await request(app)
+      .post('/api/auth/login')
+      .set(CSRF)
+      .send({ email: "admin@trustvault.test' OR '1'='1", password: "' OR '1'='1" });
+    expect([400, 401]).toContain(sqliLogin.status);
 
     // CSRF without X-Requested-With rejected
     const noCsrfHeader = await alice.agent
@@ -489,5 +563,53 @@ describe('TrustVault Security Guarantees & Hardening (G1-G5)', () => {
     expect(dl.status).toBe(200);
     expect(dl.headers['content-disposition']).toContain('filename="passwd"');
     expect(dl.headers['content-disposition']).not.toContain('..');
+  });
+
+  it('production startup checks refuse missing DATABASE_URL, APP_ORIGIN, or weak ADMIN_PASSWORD and honor proxy CSRF', async () => {
+    const baseProd: AppConfig = {
+      ...makeTestConfig(),
+      nodeEnv: 'production',
+      isProduction: true,
+      databaseUrl: 'postgres://user:pass@host:5432/trustvault',
+      appOrigin: 'https://trustvault.onrender.com',
+      trustProxy: 1,
+      adminSeed: {
+        email: 'admin@trustvault.com',
+        password: 'V@ult-K3y-2026!#99',
+        name: 'Admin',
+      },
+    };
+
+    expect(() => validateProductionConfig(baseProd)).not.toThrow();
+    expect(() => validateProductionConfig({ ...baseProd, databaseUrl: undefined })).toThrow(
+      /DATABASE_URL/
+    );
+    expect(() => validateProductionConfig({ ...baseProd, appOrigin: undefined })).toThrow(
+      /APP_ORIGIN/
+    );
+    expect(() =>
+      validateProductionConfig({
+        ...baseProd,
+        adminSeed: { ...baseProd.adminSeed!, password: 'weak' },
+      })
+    ).toThrow(/ADMIN_PASSWORD/);
+
+    // Proxy-aware APP_ORIGIN CSRF guard test
+    const proxyApp = createApp(db, baseProd);
+    const okProxyRes = await request(proxyApp)
+      .post('/api/auth/login')
+      .set(CSRF)
+      .set('Origin', 'https://trustvault.onrender.com')
+      .set('X-Forwarded-Host', 'trustvault.onrender.com')
+      .set('X-Forwarded-Proto', 'https')
+      .send({ email: 'nobody@trustvault.com', password: 'wrongpassword' });
+    expect(okProxyRes.status).toBe(401); // Passed CSRF guard, reached auth handler
+
+    const badProxyRes = await request(proxyApp)
+      .post('/api/auth/login')
+      .set(CSRF)
+      .set('Origin', 'https://attacker.onrender.com')
+      .send({ email: 'nobody@trustvault.com', password: 'wrongpassword' });
+    expect(badProxyRes.status).toBe(403);
   });
 });
