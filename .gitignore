@@ -8,3 +8,5 @@ data/
 .env.local
 coverage/
 .DS_Store
+
+data-e2e/
