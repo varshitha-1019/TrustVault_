@@ -17,6 +17,8 @@ export function FocusDialog({
   children,
 }: FocusDialogProps) {
   const containerRef = useRef<HTMLDivElement>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
 
   useEffect(() => {
     if (!open) return;
@@ -32,17 +34,19 @@ export function FocusDialog({
       );
     };
 
-    const focusables = getFocusable();
-    if (focusables[0]) {
-      focusables[0].focus();
-    } else {
-      container?.focus();
+    if (container && !container.contains(document.activeElement)) {
+      const focusables = getFocusable();
+      if (focusables[0]) {
+        focusables[0].focus();
+      } else {
+        container.focus();
+      }
     }
 
     function onKeyDown(e: KeyboardEvent) {
       if (e.key === 'Escape') {
         e.preventDefault();
-        onClose();
+        onCloseRef.current();
         return;
       }
       if (e.key === 'Tab') {
@@ -50,7 +54,11 @@ export function FocusDialog({
         if (items.length === 0) return;
         const first = items[0]!;
         const last = items[items.length - 1]!;
-        if (e.shiftKey && document.activeElement === first) {
+        const inside = container ? container.contains(document.activeElement) : false;
+        if (!inside) {
+          e.preventDefault();
+          (e.shiftKey ? last : first).focus();
+        } else if (e.shiftKey && document.activeElement === first) {
           e.preventDefault();
           last.focus();
         } else if (!e.shiftKey && document.activeElement === last) {
@@ -63,9 +71,11 @@ export function FocusDialog({
     window.addEventListener('keydown', onKeyDown);
     return () => {
       window.removeEventListener('keydown', onKeyDown);
-      prevFocused?.focus?.();
+      if (prevFocused?.isConnected) {
+        prevFocused.focus();
+      }
     };
-  }, [open, onClose]);
+  }, [open]);
 
   if (!open) return null;
 
@@ -73,7 +83,7 @@ export function FocusDialog({
     <div
       className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/70 backdrop-blur-md p-0 sm:p-4"
       onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
+        if (e.target === e.currentTarget) onCloseRef.current();
       }}
     >
       <motion.div
