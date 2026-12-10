@@ -12,6 +12,7 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import { api, ApiError } from '../api';
+import { COPY } from '../copy';
 import type { AccessLevel, DocumentDetail } from '../types';
 import { accessLevelBadgeClass, formatBytes, getFileTypeVisual, SEMANTIC_BADGE } from '../uiUtils';
 import { BrokenLinkIllustration } from './Illustrations';
@@ -33,13 +34,12 @@ export function DocumentViewPage({
 }: DocumentViewPageProps) {
   const [loading, setLoading] = useState(true);
   const [notFoundOrDenied, setNotFoundOrDenied] = useState(false);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [doc, setDoc] = useState<DocumentDetail | null>(null);
   const [accessLevel, setAccessLevel] = useState<AccessLevel>('view');
   const [textContent, setTextContent] = useState<string | null>(null);
   const [objectUrl, setObjectUrl] = useState<string | null>(null);
   const [servedMime, setServedMime] = useState<string>('application/octet-stream');
-  const [copiedHash, setCopiedHash] = useState(false);
+  const [copiedFingerprint, setCopiedFingerprint] = useState(false);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -48,7 +48,6 @@ export function DocumentViewPage({
     async function load() {
       setLoading(true);
       setNotFoundOrDenied(false);
-      setErrorMsg(null);
       setTextContent(null);
       setObjectUrl(null);
 
@@ -71,8 +70,7 @@ export function DocumentViewPage({
           if (res.status === 404 || res.status === 403) {
             setNotFoundOrDenied(true);
           }
-          const body = (await res.json().catch(() => ({}))) as { error?: string };
-          throw new Error(body.error || 'Access removed or document unavailable');
+          throw new Error(COPY.errors.accessRemoved);
         }
 
         const ct = (res.headers.get('content-type') || meta.document.mime_type).toLowerCase();
@@ -95,8 +93,9 @@ export function DocumentViewPage({
         if (controller.signal.aborted) return;
         if (err instanceof ApiError && (err.status === 404 || err.status === 403)) {
           setNotFoundOrDenied(true);
+        } else {
+          setNotFoundOrDenied(true);
         }
-        setErrorMsg(err instanceof Error ? err.message : 'Access removed or document unavailable');
       } finally {
         if (!controller.signal.aborted) setLoading(false);
       }
@@ -130,13 +129,12 @@ export function DocumentViewPage({
         className="rounded-3xl vault-glass border-rose-500/35 p-8 sm:p-12 text-center space-y-4"
       >
         <BrokenLinkIllustration />
-        <span className={`inline-flex px-3 py-1 rounded-full font-mono text-xs font-semibold border ${SEMANTIC_BADGE.revoked}`}>
-          404 • ACCESS REMOVED OR UNAVAILABLE
+        <span className={`inline-flex px-3 py-1 rounded-full text-xs font-semibold border ${SEMANTIC_BADGE.revoked}`}>
+          {COPY.permissions.removed}
         </span>
-        <h2 className="text-xl sm:text-2xl font-bold">Access removed or document unavailable</h2>
+        <h2 className="text-xl sm:text-2xl font-bold">{COPY.errors.accessRemoved}</h2>
         <p className="text-sm text-[var(--text-muted)] max-w-md mx-auto">
-          {errorMsg ||
-            'This document does not exist, was deleted by its owner, or your access was revoked.'}
+          The owner may have removed your access, your access end date passed, or the file was deleted.
         </p>
         <button
           type="button"
@@ -144,19 +142,28 @@ export function DocumentViewPage({
           className="min-h-11 inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 hover:brightness-110 text-white text-sm font-medium cursor-pointer"
         >
           <ArrowLeft className="w-4 h-4" />
-          Back to Vault
+          Back to My Files
         </button>
+
+        <details className="max-w-md mx-auto text-left pt-2 text-xs text-[var(--text-muted)]">
+          <summary className="cursor-pointer font-medium text-center hover:text-[var(--text-primary)]">
+            Show technical details
+          </summary>
+          <p className="mt-2 p-3 rounded-xl bg-[var(--surface-2)] font-mono text-[11px]">
+            Server returned uniform 404 Not Found with Cache-Control: no-store to prevent probing.
+          </p>
+        </details>
       </motion.div>
     );
   }
 
   const fileVisual = getFileTypeVisual(doc.mime_type, doc.original_filename);
 
-  async function copySha() {
+  async function copyFingerprint() {
     if (!doc) return;
     await navigator.clipboard.writeText(doc.sha256);
-    setCopiedHash(true);
-    setTimeout(() => setCopiedHash(false), 1800);
+    setCopiedFingerprint(true);
+    setTimeout(() => setCopiedFingerprint(false), 1800);
   }
 
   return (
@@ -172,7 +179,7 @@ export function DocumentViewPage({
           className="min-h-11 inline-flex items-center gap-2 px-4 py-2 rounded-xl border border-[var(--border-strong)] bg-[var(--surface-1)] hover:bg-[var(--surface-2)] text-sm font-medium cursor-pointer"
         >
           <ArrowLeft className="w-4 h-4" />
-          Back to Dashboard
+          Back to My Files
         </button>
 
         {canDownload && (
@@ -186,7 +193,7 @@ export function DocumentViewPage({
         )}
       </div>
 
-      {/* Metadata & Big Permission Badge */}
+      {/* Metadata & Permission Card */}
       <div className="rounded-3xl vault-glass p-4 sm:p-6 space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-start gap-3 min-w-0">
@@ -198,7 +205,7 @@ export function DocumentViewPage({
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
                 <h2 className="text-lg sm:text-xl font-bold break-words">{doc.title}</h2>
-                <span className={`font-mono text-[11px] font-semibold px-2 py-0.5 rounded-lg border ${fileVisual.chipClass}`}>
+                <span className={`text-[11px] font-semibold px-2 py-0.5 rounded-lg border ${fileVisual.chipClass}`}>
                   {fileVisual.shortLabel}
                 </span>
               </div>
@@ -208,9 +215,8 @@ export function DocumentViewPage({
             </div>
           </div>
 
-          {/* Big Semantic Permission Badge */}
           <div
-            className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-2xl text-xs font-bold tracking-wide border shrink-0 self-start sm:self-center ${accessLevelBadgeClass(
+            className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-2xl text-xs font-bold border shrink-0 self-start sm:self-center ${accessLevelBadgeClass(
               accessLevel
             )}`}
           >
@@ -219,36 +225,22 @@ export function DocumentViewPage({
             ) : (
               <ShieldCheck className="w-4 h-4" />
             )}
-            {accessLevel === 'owner'
-              ? 'OWNER ACCESS'
-              : accessLevel === 'download'
-                ? 'DOWNLOAD ENABLED'
-                : 'VIEW ONLY'}
+            {COPY.permissions[accessLevel]}
           </div>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
           <div className="p-3 rounded-xl bg-[var(--surface-2)] border border-[var(--border-subtle)]">
-            <div className="text-[11px] uppercase tracking-wider text-[var(--text-muted)]">Owner</div>
-            <div className="text-xs font-medium mt-0.5 truncate">{doc.owner_email}</div>
-          </div>
-          <div className="p-3 rounded-xl bg-[var(--surface-2)] border border-[var(--border-subtle)]">
-            <div className="text-[11px] uppercase tracking-wider text-[var(--text-muted)]">Sniffed MIME</div>
-            <div className="text-xs font-mono mt-0.5 truncate">{doc.mime_type}</div>
-          </div>
-          <div className="p-3 rounded-xl bg-[var(--surface-2)] border border-[var(--border-subtle)] flex items-center justify-between gap-2">
-            <div className="min-w-0">
-              <div className="text-[11px] uppercase tracking-wider text-[var(--text-muted)]">SHA-256 Digest</div>
-              <div className="text-xs font-mono mt-0.5 truncate">{doc.sha256.slice(0, 18)}…</div>
+            <div className="text-[11px] uppercase tracking-wider text-[var(--text-muted)]">Shared by</div>
+            <div className="text-xs font-medium mt-0.5 truncate">
+              {doc.owner_name} ({doc.owner_email})
             </div>
-            <button
-              type="button"
-              onClick={copySha}
-              aria-label="Copy SHA-256 digest"
-              className="min-h-11 min-w-11 inline-flex items-center justify-center rounded-xl hover:bg-[var(--bg-elevated)] cursor-pointer shrink-0"
-            >
-              {copiedHash ? <Check className="w-4 h-4 text-emerald-500" /> : <Copy className="w-4 h-4" />}
-            </button>
+          </div>
+          <div className="p-3 rounded-xl bg-[var(--surface-2)] border border-[var(--border-subtle)]">
+            <div className="text-[11px] uppercase tracking-wider text-[var(--text-muted)]">Added on</div>
+            <div className="text-xs font-medium mt-0.5">
+              {new Date(doc.created_at).toLocaleDateString()}
+            </div>
           </div>
         </div>
 
@@ -256,20 +248,45 @@ export function DocumentViewPage({
           <div className="flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl bg-cyan-500/10 border border-cyan-500/30 text-xs text-cyan-900 dark:text-cyan-200">
             <Lock className="w-4 h-4 shrink-0" />
             <span>
-              Viewing as {viewerEmail}. Server-side download endpoints return 403 Forbidden for VIEW-only access.
+              Signed in as {viewerEmail}. Downloads are turned off for this file—you can read it here on screen.
             </span>
           </div>
         )}
+
+        <details className="text-xs text-[var(--text-muted)]">
+          <summary className="cursor-pointer font-medium hover:text-[var(--text-primary)]">
+            Show technical details
+          </summary>
+          <div className="mt-2 p-3 rounded-xl bg-[var(--surface-2)] border border-[var(--border-subtle)] space-y-1 font-mono text-[11px]">
+            <div>Document ID: {doc.id}</div>
+            <div>Detected MIME: {doc.mime_type}</div>
+            <div className="flex items-center justify-between gap-2">
+              <span className="truncate">SHA-256: {doc.sha256}</span>
+              <button
+                type="button"
+                onClick={copyFingerprint}
+                aria-label="Copy SHA-256 fingerprint"
+                className="min-h-11 min-w-11 inline-flex items-center justify-center rounded-lg hover:bg-[var(--bg-elevated)] cursor-pointer shrink-0"
+              >
+                {copiedFingerprint ? (
+                  <Check className="w-4 h-4 text-emerald-500" />
+                ) : (
+                  <Copy className="w-4 h-4" />
+                )}
+              </button>
+            </div>
+          </div>
+        </details>
       </div>
 
       {/* Preview Frame */}
       <div className="rounded-3xl vault-glass overflow-hidden border border-[var(--border-strong)]">
         <div className="px-4 py-2.5 border-b border-[var(--border-subtle)] bg-[var(--surface-2)] flex items-center justify-between gap-2 text-xs">
-          <span className="font-mono text-[var(--text-muted)] truncate">
-            preview://{doc.original_filename}
+          <span className="font-medium text-[var(--text-secondary)] truncate">
+            {doc.original_filename}
           </span>
-          <span className="font-mono text-[11px] text-[var(--text-muted)] shrink-0">
-            {servedMime}
+          <span className="text-[11px] text-[var(--text-muted)] shrink-0">
+            {fileVisual.shortLabel} preview
           </span>
         </div>
 
@@ -297,8 +314,7 @@ export function DocumentViewPage({
               <FileWarning className="w-10 h-10 text-[var(--text-muted)]" />
               <p className="text-base font-medium">Preview unavailable for this file type</p>
               <p className="text-xs text-[var(--text-muted)] max-w-sm">
-                MIME type <span className="font-mono">{doc.mime_type}</span> cannot be safely rendered
-                inline in the browser.
+                This file type cannot be shown safely inside a browser window.
               </p>
               {canDownload && (
                 <a

@@ -1,9 +1,11 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, MotionConfig, motion } from 'framer-motion';
 import {
+  Activity,
   ArrowDown,
   ArrowUp,
   ArrowUpDown,
+  BookOpen,
   Download,
   Eye,
   FileCode2,
@@ -24,6 +26,7 @@ import {
   ShieldCheck,
   Trash2,
   Upload,
+  UserCheck,
   Users,
   X,
 } from 'lucide-react';
@@ -31,13 +34,23 @@ import { Toaster, toast } from 'sonner';
 import { api, ApiError, type AuditPagination } from './api';
 import { AnimatedCounter } from './components/AnimatedCounter';
 import { FocusDialog } from './components/FocusDialog';
+import { HelpTip } from './components/HelpTip';
 import {
   ForbiddenIllustration,
   NotFoundIllustration,
   SharedEmptyIllustration,
   VaultEmptyIllustration,
 } from './components/Illustrations';
+import { SplashScreen, shouldShowSplash } from './components/SplashScreen';
 import { ThemeToggle } from './components/ThemeToggle';
+import { GuidedTour, shouldStartTourAutomatically } from './components/GuidedTour';
+import {
+  COPY,
+  formatAuditSentence,
+  formatExpiryStatus,
+  formatFriendlyDateTime,
+  toPlainErrorMessage,
+} from './copy';
 import type { AuditLogEntry, AuditVerification, OwnedDocument, SharedDocument, User } from './types';
 import { formatBytes, getFileTypeVisual, SEMANTIC_BADGE, type FileVisualKind } from './uiUtils';
 
@@ -51,6 +64,12 @@ const AuditTrailView = lazy(() =>
 const DocumentViewPage = lazy(() =>
   import('./components/DocumentViewPage').then((m) => ({ default: m.DocumentViewPage }))
 );
+const WhoCanSeeView = lazy(() =>
+  import('./components/WhoCanSeeView').then((m) => ({ default: m.WhoCanSeeView }))
+);
+const HelpGlossaryView = lazy(() =>
+  import('./components/HelpGlossaryView').then((m) => ({ default: m.HelpGlossaryView }))
+);
 const ShareModal = lazy(() =>
   import('./components/ShareModal').then((m) => ({ default: m.ShareModal }))
 );
@@ -61,8 +80,10 @@ const UploadModal = lazy(() =>
 type RouteView =
   | { kind: 'owned' }
   | { kind: 'shared' }
+  | { kind: 'people' }
   | { kind: 'audit' }
   | { kind: 'adminAudit' }
+  | { kind: 'help' }
   | { kind: 'document'; id: string }
   | { kind: 'shareToken'; token: string }
   | { kind: 'notFound' };
@@ -73,8 +94,10 @@ type SortDir = 'asc' | 'desc';
 function parseRoute(pathname: string): RouteView {
   if (pathname === '/' || pathname === '/owned') return { kind: 'owned' };
   if (pathname === '/shared') return { kind: 'shared' };
+  if (pathname === '/people') return { kind: 'people' };
   if (pathname === '/audit') return { kind: 'audit' };
   if (pathname === '/admin/audit') return { kind: 'adminAudit' };
+  if (pathname === '/help') return { kind: 'help' };
   const docMatch = /^\/documents\/([^/]+)$/.exec(pathname);
   if (docMatch?.[1]) return { kind: 'document', id: decodeURIComponent(docMatch[1]) };
   const tokenMatch = /^\/shared\/([^/]+)$/.exec(pathname);
@@ -104,7 +127,7 @@ function StatSparkline({ colorClass }: { colorClass: string }) {
 
 function RouteFallback() {
   return (
-    <div className="space-y-4 py-4" role="status" aria-label="Loading view">
+    <div className="space-y-4 py-4" role="status" aria-label="Loading page">
       <div className="h-12 w-1/3 rounded-xl bg-slate-200 dark:bg-white/5 animate-pulse" />
       <div className="h-32 rounded-2xl bg-slate-200 dark:bg-white/5 animate-pulse" />
       <div className="h-48 rounded-2xl bg-slate-200 dark:bg-white/5 animate-pulse" />
@@ -113,6 +136,7 @@ function RouteFallback() {
 }
 
 export function App() {
+  const [showSplash, setShowSplash] = useState<boolean>(() => shouldShowSplash());
   const [theme, setTheme] = useState<'dark' | 'light'>(() => {
     const saved = localStorage.getItem('tv_theme');
     if (saved === 'light' || saved === 'dark') return saved;
@@ -131,9 +155,11 @@ export function App() {
   const [authChecked, setAuthChecked] = useState(false);
   const [route, setRoute] = useState<RouteView>(() => parseRoute(window.location.pathname));
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [tourOpen, setTourOpen] = useState(false);
 
   const [ownedDocs, setOwnedDocs] = useState<OwnedDocument[]>([]);
   const [sharedDocs, setSharedDocs] = useState<SharedDocument[]>([]);
+  const [recentActivity, setRecentActivity] = useState<AuditLogEntry[]>([]);
   const [docsLoading, setDocsLoading] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [filterChip, setFilterChip] = useState<string>('all');
@@ -200,7 +226,12 @@ export function App() {
   useEffect(() => {
     api
       .getSession()
-      .then((res) => setUser(res.user))
+      .then((res) => {
+        setUser(res.user);
+        if (res.user && shouldStartTourAutomatically()) {
+          setTourOpen(true);
+        }
+      })
       .catch(() => setUser(null))
       .finally(() => setAuthChecked(true));
   }, []);
@@ -209,14 +240,20 @@ export function App() {
     if (!user) return;
     setDocsLoading(true);
     try {
-      const [ownedRes, sharedRes] = await Promise.all([
+      const [ownedRes, sharedRes, activityRes] = await Promise.all([
         api.listOwnedDocuments(),
         api.listSharedDocuments(),
+        api.listMyAuditLogs({ limit: 10, page: 1 }),
       ]);
       setOwnedDocs(ownedRes.documents);
       setSharedDocs(sharedRes.documents);
+      setRecentActivity(activityRes.logs.slice(0, 10));
     } catch (err) {
-      toast.error(err instanceof ApiError ? err.message : 'Failed to load documents');
+      toast.error(
+        err instanceof ApiError
+          ? toPlainErrorMessage(err.message, err.status)
+          : COPY.errors.generic
+      );
     } finally {
       setDocsLoading(false);
     }
@@ -244,7 +281,11 @@ export function App() {
       setAuditPagination(res.pagination);
       setAuditVerification(res.verification);
     } catch (err) {
-      toast.error(err instanceof ApiError ? err.message : 'Failed to load audit log');
+      toast.error(
+        err instanceof ApiError
+          ? toPlainErrorMessage(err.message, err.status)
+          : COPY.errors.generic
+      );
     } finally {
       setAuditLoading(false);
     }
@@ -252,7 +293,7 @@ export function App() {
 
   useEffect(() => {
     if (!user) return;
-    if (route.kind === 'owned' || route.kind === 'shared') {
+    if (route.kind === 'owned' || route.kind === 'shared' || route.kind === 'people') {
       void refreshDocuments();
     }
   }, [user, route.kind, refreshDocuments]);
@@ -290,8 +331,7 @@ export function App() {
       return (
         !q ||
         d.title.toLowerCase().includes(q) ||
-        d.original_filename.toLowerCase().includes(q) ||
-        d.id.toLowerCase().includes(q)
+        d.original_filename.toLowerCase().includes(q)
       );
     });
     const mult = sortDir === 'asc' ? 1 : -1;
@@ -329,16 +369,20 @@ export function App() {
     [ownedDocs]
   );
 
-  async function handleOpenDocAudit(doc: OwnedDocument) {
+  async function handleOpenDocActivity(doc: OwnedDocument) {
     try {
       const res = await api.getDocumentAudit(doc.id);
       setDocAuditModal({
-        title: `Audit Trail — ${doc.title}`,
+        title: `Activity History — ${doc.title}`,
         logs: res.logs,
         verification: res.verification,
       });
     } catch (err) {
-      toast.error(err instanceof ApiError ? err.message : 'Unable to load document audit');
+      toast.error(
+        err instanceof ApiError
+          ? toPlainErrorMessage(err.message, err.status)
+          : COPY.errors.generic
+      );
     }
   }
 
@@ -348,10 +392,14 @@ export function App() {
     setDeleteTarget(null);
     try {
       await api.deleteDocument(target.id);
-      toast.success(`Deleted "${target.title}" and purged stored bytes`);
+      toast.success(`Deleted "${target.title}" and removed all shared access`);
       await refreshDocuments();
     } catch (err) {
-      toast.error(err instanceof ApiError ? err.message : 'Delete failed');
+      toast.error(
+        err instanceof ApiError
+          ? toPlainErrorMessage(err.message, err.status)
+          : COPY.errors.generic
+      );
     }
   }
 
@@ -363,7 +411,9 @@ export function App() {
       setOwnedDocs([]);
       setSharedDocs([]);
       setAuditLogs([]);
-      toast.success('Signed out securely');
+      setRecentActivity([]);
+      setTourOpen(false);
+      toast.success('Signed out safely');
     }
   }
 
@@ -371,17 +421,21 @@ export function App() {
 
   const navItems = user
     ? [
-        { kind: 'owned', path: '/', label: 'My Documents', short: 'Owned', icon: FolderLock, count: ownedDocs.length },
-        { kind: 'shared', path: '/shared', label: 'Shared With Me', short: 'Shared', icon: Users, count: sharedDocs.length },
-        { kind: 'audit', path: '/audit', label: 'Audit Trail', short: 'Audit', icon: ScrollText },
+        { kind: 'owned', path: '/', label: COPY.nav.owned, short: COPY.nav.ownedShort, icon: FolderLock, count: ownedDocs.length },
+        { kind: 'shared', path: '/shared', label: COPY.nav.shared, short: COPY.nav.sharedShort, icon: Users, count: sharedDocs.length },
+        { kind: 'people', path: '/people', label: COPY.nav.people, short: COPY.nav.peopleShort, icon: UserCheck },
+        { kind: 'audit', path: '/audit', label: COPY.nav.audit, short: COPY.nav.auditShort, icon: ScrollText },
         ...(user.role === 'admin'
-          ? [{ kind: 'adminAudit', path: '/admin/audit', label: 'Admin Audit', short: 'Admin', icon: ShieldAlert }]
+          ? [{ kind: 'adminAudit', path: '/admin/audit', label: COPY.nav.adminAudit, short: COPY.nav.adminAuditShort, icon: ShieldAlert }]
           : []),
+        { kind: 'help', path: '/help', label: COPY.nav.help, short: COPY.nav.helpShort, icon: BookOpen },
       ]
     : [];
 
   return (
     <MotionConfig reducedMotion="user">
+      {showSplash && <SplashScreen onComplete={() => setShowSplash(false)} />}
+
       <Toaster
         position="bottom-right"
         richColors
@@ -399,14 +453,23 @@ export function App() {
       />
       {!authChecked ? (
         <div className="min-h-[100dvh] flex items-center justify-center tv-mesh-bg text-sm text-[var(--text-muted)]">
-          Verifying server session...
+          Checking your session...
         </div>
       ) : !user ? (
         <Suspense fallback={<div className="min-h-[100dvh] tv-mesh-bg" />}>
-          <AuthScreen onAuthenticated={(u) => setUser(u)} theme={theme} onToggleTheme={toggleTheme} />
+          <AuthScreen
+            onAuthenticated={(u) => {
+              setUser(u);
+              if (shouldStartTourAutomatically()) {
+                setTourOpen(true);
+              }
+            }}
+            theme={theme}
+            onToggleTheme={toggleTheme}
+          />
         </Suspense>
       ) : (
-        <div className="min-h-[100dvh] flex flex-col md:flex-row tv-mesh-bg vault-grid-bg text-[var(--text-primary)] pb-24 md:pb-0 relative">
+        <div className="min-h-[100dvh] flex flex-col md:flex-row tv-mesh-bg vault-grid-bg text-[var(--text-primary)] pb-24 md:pb-0 relative overflow-x-clip">
           <div aria-hidden="true" className="pointer-events-none fixed inset-0 tv-noise-overlay z-0" />
           <a href="#main-content" className="skip-link">
             Skip to main content
@@ -433,7 +496,7 @@ export function App() {
                 </div>
                 {!sidebarCollapsed && (
                   <span className="hidden lg:inline font-bold tracking-tight truncate">
-                    TrustVault
+                    {COPY.brand.name}
                   </span>
                 )}
               </button>
@@ -452,7 +515,7 @@ export function App() {
               </button>
             </div>
 
-            <nav className="flex-1 p-2.5 lg:p-3 space-y-1.5" aria-label="Vault sections">
+            <nav className="flex-1 p-2.5 lg:p-3 space-y-1.5 overflow-y-auto" aria-label="App pages">
               {navItems.map((item) => {
                 const Icon = item.icon;
                 const active = route.kind === item.kind;
@@ -518,12 +581,12 @@ export function App() {
                 <button
                   type="button"
                   onClick={handleLogout}
-                  aria-label="Sign out"
-                  title="Sign out"
+                  aria-label={COPY.nav.signOut}
+                  title={COPY.nav.signOut}
                   className="min-h-11 w-full lg:flex-1 inline-flex items-center justify-center gap-2 px-3 rounded-xl border border-[var(--border-strong)] hover:bg-rose-500/10 hover:text-rose-700 dark:hover:text-rose-300 text-xs font-medium cursor-pointer"
                 >
                   <LogOut className="w-4 h-4 shrink-0" />
-                  {!sidebarCollapsed && <span className="hidden lg:inline">Sign Out</span>}
+                  {!sidebarCollapsed && <span className="hidden lg:inline">{COPY.nav.signOut}</span>}
                 </button>
               </div>
             </div>
@@ -538,11 +601,13 @@ export function App() {
                 </div>
                 <div className="min-w-0">
                   <h1 className="text-sm sm:text-base font-bold truncate">
-                    {route.kind === 'owned' && 'My Documents'}
-                    {route.kind === 'shared' && 'Shared With Me'}
-                    {route.kind === 'audit' && 'My Audit Trail'}
-                    {route.kind === 'adminAudit' && 'Admin Global Audit'}
-                    {(route.kind === 'document' || route.kind === 'shareToken') && 'Document Viewer'}
+                    {route.kind === 'owned' && COPY.nav.owned}
+                    {route.kind === 'shared' && COPY.nav.shared}
+                    {route.kind === 'people' && COPY.nav.people}
+                    {route.kind === 'audit' && COPY.nav.audit}
+                    {route.kind === 'adminAudit' && COPY.nav.adminAudit}
+                    {route.kind === 'help' && COPY.nav.help}
+                    {(route.kind === 'document' || route.kind === 'shareToken') && 'File Preview'}
                     {route.kind === 'notFound' && 'Page Not Found'}
                   </h1>
                   <p className="text-xs text-[var(--text-muted)] truncate md:hidden">{user.email}</p>
@@ -569,7 +634,7 @@ export function App() {
                     className="min-h-11 inline-flex items-center gap-2 px-4 rounded-[10.5px] bg-[#090b1e] hover:bg-[#101436] text-white text-sm font-medium cursor-pointer tv-btn-sheen"
                   >
                     <Upload className="w-4 h-4 text-cyan-400" />
-                    Upload Document
+                    {COPY.nav.upload}
                   </motion.button>
                 </div>
               </div>
@@ -581,35 +646,39 @@ export function App() {
             >
               {(route.kind === 'owned' || route.kind === 'shared') && (
                 <>
-                  {/* Animated Gradient Greeting Header */}
+                  {/* Friendly Greeting Header */}
                   <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
                     <div className="min-w-0">
-                      <p className="text-xs font-mono uppercase tracking-wider text-indigo-700 dark:text-cyan-300">
-                        {route.kind === 'owned' ? 'Zero-Trust Vault' : 'Colleague Access'}
-                      </p>
+                      <div className="text-xs font-semibold uppercase tracking-wider text-indigo-700 dark:text-cyan-300 flex items-center gap-1.5">
+                        <span>{route.kind === 'owned' ? 'Private by default' : 'Shared with you'}</span>
+                        <HelpTip
+                          label="What private by default means"
+                          text={COPY.tooltips.privateByDefault}
+                        />
+                      </div>
                       <h2 className="text-2xl sm:text-3xl font-bold tracking-tight mt-0.5 break-words">
                         Welcome back, <span className="hero-gradient-text">{user.name}</span>
                       </h2>
                       <p className="text-xs sm:text-sm text-[var(--text-muted)] mt-1">
                         {route.kind === 'owned'
-                          ? 'Files stay strictly private until you issue an explicit VIEW or DOWNLOAD grant.'
-                          : 'Every document listed below enforces server-verified permissions on every byte.'}
+                          ? 'Your files stay completely private until you choose someone to share them with.'
+                          : 'Files others shared with you appear here with the exact access they chose.'}
                       </p>
                     </div>
                   </div>
 
-                  {/* Stat Cards with Sparklines */}
-                  <section aria-label="Vault statistics" className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+                  {/* Stat Cards */}
+                  <section aria-label="Your file overview" className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
                     {[
                       {
-                        label: 'Owned Files',
+                        label: 'My Files',
                         value: ownedDocs.length,
                         cls: 'text-indigo-700 dark:text-indigo-300',
                         iconBg: 'bg-indigo-500/15 text-indigo-600 dark:text-indigo-300 border-indigo-500/30',
                         icon: FolderLock,
                       },
                       {
-                        label: 'Active Grants',
+                        label: 'Active Shares',
                         value: totalActiveShares,
                         cls: 'text-emerald-700 dark:text-emerald-300',
                         iconBg: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30',
@@ -639,12 +708,12 @@ export function App() {
                           transition={{ duration: 0.24, delay: idx * 0.04 }}
                           className="p-4 rounded-2xl vault-glass vault-card-lift flex flex-col justify-between gap-2"
                         >
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="text-xs font-medium text-[var(--text-muted)] truncate">
+                          <div className="flex items-start justify-between gap-1.5">
+                            <span className="text-xs font-medium text-[var(--text-muted)] leading-tight">
                               {stat.label}
                             </span>
-                            <span className={`w-8 h-8 rounded-xl border flex items-center justify-center shrink-0 ${stat.iconBg}`}>
-                              <StatIcon className="w-4 h-4" />
+                            <span className={`w-7 h-7 sm:w-8 sm:h-8 rounded-xl border flex items-center justify-center shrink-0 ${stat.iconBg}`}>
+                              <StatIcon className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
                             </span>
                           </div>
                           <div className="flex items-end justify-between gap-2">
@@ -668,7 +737,7 @@ export function App() {
                     animate={{ opacity: 1, y: 0 }}
                     exit={{ opacity: 0, y: -8 }}
                     transition={{ duration: 0.18 }}
-                    className="space-y-4"
+                    className="space-y-5"
                   >
                     {/* Search + Filter Chips + Sort */}
                     <div className="flex flex-col lg:flex-row gap-2.5 lg:items-center justify-between">
@@ -676,10 +745,10 @@ export function App() {
                         <Search className="w-4 h-4 text-[var(--text-muted)] absolute left-3.5 top-1/2 -translate-y-1/2" />
                         <input
                           type="search"
-                          aria-label="Search documents"
+                          aria-label="Search files"
                           value={searchQuery}
                           onChange={(e) => setSearchQuery(e.target.value)}
-                          placeholder="Search by title, filename, or owner..."
+                          placeholder="Search files..."
                           className="w-full min-h-11 pl-10 pr-3.5 py-2 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-strong)] text-sm text-[var(--text-primary)]"
                         />
                       </div>
@@ -693,8 +762,8 @@ export function App() {
                             ]
                           : [
                               { id: 'all', label: 'All' },
-                              { id: 'view', label: 'VIEW Only' },
-                              { id: 'download', label: 'DOWNLOAD' },
+                              { id: 'view', label: COPY.permissions.view },
+                              { id: 'download', label: COPY.permissions.download },
                             ]
                         ).map((chip) => {
                           const active = filterChip === chip.id;
@@ -716,7 +785,7 @@ export function App() {
                         })}
 
                         <select
-                          aria-label="Sort documents"
+                          aria-label="Sort files"
                           value={`${sortCol}:${sortDir}`}
                           onChange={(e) => {
                             const [col, dir] = e.target.value.split(':') as [SortColumn, SortDir];
@@ -727,7 +796,7 @@ export function App() {
                         >
                           <option value="date:desc">Sort: Newest</option>
                           <option value="date:asc">Sort: Oldest</option>
-                          <option value="title:asc">Sort: Title (A–Z)</option>
+                          <option value="title:asc">Sort: Name (A–Z)</option>
                           <option value="size:desc">Sort: Largest</option>
                         </select>
                       </div>
@@ -744,13 +813,13 @@ export function App() {
                           <VaultEmptyIllustration />
                           <h3 className="text-base font-semibold">
                             {searchQuery || filterChip !== 'all'
-                              ? 'No matching documents'
-                              : 'Your vault is empty'}
+                              ? COPY.emptyStates.ownedFilterTitle
+                              : COPY.emptyStates.ownedTitle}
                           </h3>
                           <p className="text-xs text-[var(--text-muted)] max-w-sm mx-auto">
                             {searchQuery || filterChip !== 'all'
-                              ? 'Try adjusting your search query or filter chip.'
-                              : 'Upload a confidential document. It remains strictly private until you share it.'}
+                              ? COPY.emptyStates.ownedFilterDesc
+                              : COPY.emptyStates.ownedDesc}
                           </p>
                           {!searchQuery && filterChip === 'all' && (
                             <button
@@ -758,30 +827,27 @@ export function App() {
                               onClick={() => setShowUpload(true)}
                               className="min-h-11 px-5 py-2 rounded-xl bg-gradient-to-r from-indigo-600 to-cyan-600 hover:brightness-110 text-white text-xs font-medium cursor-pointer"
                             >
-                              Upload First File
+                              {COPY.nav.upload}
                             </button>
                           )}
                         </div>
                       ) : (
                         <>
-                          {/* Desktop Sortable Table (>=1024px) — Open + Kebab Menu so Actions NEVER clips */}
-                          <div
-                            ref={menuContainerRef}
-                            className="hidden lg:block rounded-2xl vault-glass"
-                          >
+                          {/* Desktop Table (>=1024px) */}
+                          <div ref={menuContainerRef} className="hidden lg:block rounded-2xl vault-glass">
                             <table className="w-full text-left border-collapse">
                               <thead>
                                 <tr className="border-b border-[var(--border-subtle)] bg-[var(--surface-2)] text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                                  <th className="py-2.5 px-4 rounded-tl-2xl">
+                                  <th className="py-2.5 px-3 xl:px-4 rounded-tl-2xl">
                                     <button
                                       type="button"
                                       onClick={() => toggleSort('title')}
                                       className="min-h-11 inline-flex items-center gap-1.5 cursor-pointer hover:text-[var(--text-primary)]"
                                     >
-                                      Document {renderSortIcon('title')}
+                                      File {renderSortIcon('title')}
                                     </button>
                                   </th>
-                                  <th className="py-2.5 px-4">
+                                  <th className="py-2.5 px-3 xl:px-4">
                                     <button
                                       type="button"
                                       onClick={() => toggleSort('size')}
@@ -790,25 +856,25 @@ export function App() {
                                       Size {renderSortIcon('size')}
                                     </button>
                                   </th>
-                                  <th className="py-2.5 px-4">
+                                  <th className="py-2.5 px-3 xl:px-4">
                                     <button
                                       type="button"
                                       onClick={() => toggleSort('access')}
                                       className="min-h-11 inline-flex items-center gap-1.5 cursor-pointer hover:text-[var(--text-primary)]"
                                     >
-                                      Access {renderSortIcon('access')}
+                                      Sharing {renderSortIcon('access')}
                                     </button>
                                   </th>
-                                  <th className="py-2.5 px-4">
+                                  <th className="py-2.5 px-3 xl:px-4">
                                     <button
                                       type="button"
                                       onClick={() => toggleSort('date')}
                                       className="min-h-11 inline-flex items-center gap-1.5 cursor-pointer hover:text-[var(--text-primary)]"
                                     >
-                                      Uploaded {renderSortIcon('date')}
+                                      Added {renderSortIcon('date')}
                                     </button>
                                   </th>
-                                  <th className="py-3 px-4 text-right rounded-tr-2xl">Actions</th>
+                                  <th className="py-3 px-3 xl:px-4 text-right rounded-tr-2xl">Actions</th>
                                 </tr>
                               </thead>
                               <tbody className="divide-y divide-[var(--border-subtle)] text-sm">
@@ -822,57 +888,53 @@ export function App() {
                                     filteredOwned.length > 2 && idx >= filteredOwned.length - 2;
 
                                   return (
-                                    <tr
-                                      key={doc.id}
-                                      className="hover:bg-[var(--surface-2)]/65 transition"
-                                    >
-                                      <td className="py-3.5 px-4">
-                                        <div className="flex items-center gap-3 min-w-0">
+                                    <tr key={doc.id} className="hover:bg-[var(--surface-2)]/65 transition">
+                                      <td className="py-3.5 px-3 xl:px-4">
+                                        <div className="flex items-center gap-2.5 min-w-0">
                                           <div
-                                            className={`w-10 h-10 rounded-xl border flex items-center justify-center shrink-0 ${fileVisual.iconBoxClass}`}
+                                            className={`w-9 h-9 xl:w-10 xl:h-10 rounded-xl border flex items-center justify-center shrink-0 ${fileVisual.iconBoxClass}`}
                                           >
                                             {renderKindIcon(fileVisual.kind)}
                                           </div>
                                           <div className="min-w-0">
-                                            <div className="flex items-center gap-2">
-                                              <span className="font-semibold truncate max-w-[240px]">
+                                            <div className="flex items-center gap-1.5">
+                                              <span className="font-semibold truncate max-w-[140px] xl:max-w-[240px]">
                                                 {doc.title}
                                               </span>
                                               <span
-                                                className={`font-mono text-[10px] font-bold px-1.5 py-0.5 rounded border shrink-0 ${fileVisual.chipClass}`}
+                                                className={`text-[10px] font-bold px-1.5 py-0.5 rounded border shrink-0 ${fileVisual.chipClass}`}
                                               >
                                                 {fileVisual.shortLabel}
                                               </span>
                                             </div>
-                                            <div className="text-xs text-[var(--text-muted)] truncate max-w-[280px]">
-                                              {doc.original_filename} •{' '}
-                                              <span className="font-mono">{doc.id.slice(0, 8)}</span>
+                                            <div className="text-xs text-[var(--text-muted)] truncate max-w-[175px] xl:max-w-[280px]">
+                                              {doc.original_filename}
                                             </div>
                                           </div>
                                         </div>
                                       </td>
-                                      <td className="py-3.5 px-4 text-xs whitespace-nowrap font-mono">
+                                      <td className="py-3.5 px-3 xl:px-4 text-xs whitespace-nowrap">
                                         {formatBytes(doc.size_bytes)}
                                       </td>
-                                      <td className="py-3.5 px-4 whitespace-nowrap">
+                                      <td className="py-3.5 px-3 xl:px-4 whitespace-nowrap">
                                         {doc.active_shares_count === 0 ? (
                                           <span
                                             className={`px-2.5 py-0.5 rounded-full text-xs font-semibold border ${SEMANTIC_BADGE.private}`}
                                           >
-                                            PRIVATE
+                                            Private
                                           </span>
                                         ) : (
                                           <span
                                             className={`px-2.5 py-0.5 rounded-full text-xs font-semibold border ${SEMANTIC_BADGE.download}`}
                                           >
-                                            SHARED ({doc.active_shares_count})
+                                            Shared ({doc.active_shares_count})
                                           </span>
                                         )}
                                       </td>
-                                      <td className="py-3.5 px-4 text-xs text-[var(--text-muted)] whitespace-nowrap">
+                                      <td className="py-3.5 px-3 xl:px-4 text-xs text-[var(--text-muted)] whitespace-nowrap">
                                         {new Date(doc.created_at).toLocaleDateString()}
                                       </td>
-                                      <td className="py-3.5 px-4">
+                                      <td className="py-3.5 px-3 xl:px-4">
                                         <div className="relative flex items-center justify-end gap-1.5">
                                           <button
                                             type="button"
@@ -899,7 +961,7 @@ export function App() {
                                           {menuOpen && (
                                             <div
                                               role="menu"
-                                              aria-label={`Document actions for ${doc.title}`}
+                                              aria-label={`Actions for ${doc.title}`}
                                               className={`absolute right-0 ${
                                                 openUpward ? 'bottom-full mb-1.5' : 'top-full mt-1.5'
                                               } z-50 w-48 rounded-2xl vault-glass border border-[var(--border-strong)] p-1.5 shadow-2xl space-y-0.5`}
@@ -914,7 +976,7 @@ export function App() {
                                                 className="w-full min-h-11 px-3 rounded-xl flex items-center gap-2.5 text-xs font-medium hover:bg-[var(--surface-2)] cursor-pointer"
                                               >
                                                 <Eye className="w-4 h-4 text-cyan-500" />
-                                                Open Preview
+                                                Open file
                                               </button>
                                               <a
                                                 role="menuitem"
@@ -923,7 +985,7 @@ export function App() {
                                                 className="w-full min-h-11 px-3 rounded-xl flex items-center gap-2.5 text-xs font-medium hover:bg-[var(--surface-2)]"
                                               >
                                                 <Download className="w-4 h-4 text-emerald-500" />
-                                                Download File
+                                                Download
                                               </a>
                                               <button
                                                 type="button"
@@ -935,19 +997,19 @@ export function App() {
                                                 className="w-full min-h-11 px-3 rounded-xl flex items-center gap-2.5 text-xs font-medium hover:bg-[var(--surface-2)] cursor-pointer"
                                               >
                                                 <Share2 className="w-4 h-4 text-indigo-500" />
-                                                Share &amp; Access
+                                                Share &amp; permissions
                                               </button>
                                               <button
                                                 type="button"
                                                 role="menuitem"
                                                 onClick={() => {
                                                   setOpenMenuId(null);
-                                                  void handleOpenDocAudit(doc);
+                                                  void handleOpenDocActivity(doc);
                                                 }}
                                                 className="w-full min-h-11 px-3 rounded-xl flex items-center gap-2.5 text-xs font-medium hover:bg-[var(--surface-2)] cursor-pointer"
                                               >
                                                 <ScrollText className="w-4 h-4 text-violet-500" />
-                                                Audit Trail
+                                                Activity history
                                               </button>
                                               <div className="my-1 border-t border-[var(--border-subtle)]" />
                                               <button
@@ -960,7 +1022,7 @@ export function App() {
                                                 className="w-full min-h-11 px-3 rounded-xl flex items-center gap-2.5 text-xs font-medium text-rose-700 dark:text-rose-300 hover:bg-rose-500/15 cursor-pointer"
                                               >
                                                 <Trash2 className="w-4 h-4" />
-                                                Delete Permanently
+                                                Delete permanently
                                               </button>
                                             </div>
                                           )}
@@ -1010,8 +1072,8 @@ export function App() {
                                       }`}
                                     >
                                       {doc.active_shares_count === 0
-                                        ? 'PRIVATE'
-                                        : `SHARED (${doc.active_shares_count})`}
+                                        ? 'Private'
+                                        : `Shared (${doc.active_shares_count})`}
                                     </span>
                                   </div>
 
@@ -1041,11 +1103,11 @@ export function App() {
                                     </a>
                                     <button
                                       type="button"
-                                      onClick={() => handleOpenDocAudit(doc)}
+                                      onClick={() => handleOpenDocActivity(doc)}
                                       className="min-h-11 inline-flex items-center justify-center gap-1.5 rounded-xl border border-[var(--border-strong)] text-xs cursor-pointer"
                                     >
                                       <ScrollText className="w-3.5 h-3.5" />
-                                      Audit
+                                      Activity
                                     </button>
                                   </div>
                                   <button
@@ -1054,7 +1116,7 @@ export function App() {
                                     className="w-full min-h-11 inline-flex items-center justify-center gap-1.5 rounded-xl bg-rose-500/15 text-rose-800 dark:text-rose-200 border border-rose-500/30 text-xs font-medium cursor-pointer"
                                   >
                                     <Trash2 className="w-3.5 h-3.5" />
-                                    Delete Document
+                                    Delete File
                                   </button>
                                 </motion.div>
                               );
@@ -1065,9 +1127,9 @@ export function App() {
                     ) : filteredShared.length === 0 ? (
                       <div className="rounded-3xl border border-dashed border-[var(--border-strong)] vault-glass p-10 text-center space-y-2">
                         <SharedEmptyIllustration />
-                        <h3 className="text-base font-semibold">Nothing shared with you</h3>
+                        <h3 className="text-base font-semibold">{COPY.emptyStates.sharedTitle}</h3>
                         <p className="text-xs text-[var(--text-muted)]">
-                          Documents shared with {user.email} appear here immediately.
+                          {COPY.emptyStates.sharedDesc}
                         </p>
                       </div>
                     ) : (
@@ -1077,6 +1139,7 @@ export function App() {
                             doc.mime_type,
                             doc.original_filename
                           );
+                          const expiry = formatExpiryStatus(doc.expires_at);
                           return (
                             <motion.div
                               key={doc.share_id}
@@ -1100,20 +1163,27 @@ export function App() {
                                     </div>
                                   </div>
                                 </div>
-                                <span
-                                  className={`shrink-0 px-2.5 py-0.5 rounded-full text-xs font-semibold border ${
-                                    doc.permission === 'view'
-                                      ? SEMANTIC_BADGE.view
-                                      : SEMANTIC_BADGE.download
-                                  }`}
-                                >
-                                  {doc.permission === 'view' ? 'VIEW ONLY' : 'DOWNLOAD'}
-                                </span>
+                                <div className="flex flex-col items-end gap-1 shrink-0">
+                                  <span
+                                    className={`px-2.5 py-0.5 rounded-full text-xs font-semibold border ${
+                                      doc.permission === 'view'
+                                        ? SEMANTIC_BADGE.view
+                                        : SEMANTIC_BADGE.download
+                                    }`}
+                                  >
+                                    {COPY.permissions[doc.permission]}
+                                  </span>
+                                  {expiry.hasExpiry && (
+                                    <span className="text-[11px] px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-800 dark:text-amber-200 border border-amber-500/35 font-medium">
+                                      {expiry.label}
+                                    </span>
+                                  )}
+                                </div>
                               </div>
 
                               <div className="text-xs text-[var(--text-muted)] flex items-center gap-2">
                                 <span
-                                  className={`font-mono text-[10px] font-bold px-1.5 py-0.5 rounded border ${fileVisual.chipClass}`}
+                                  className={`text-[10px] font-bold px-1.5 py-0.5 rounded border ${fileVisual.chipClass}`}
                                 >
                                   {fileVisual.shortLabel}
                                 </span>
@@ -1129,7 +1199,7 @@ export function App() {
                                   className="min-h-11 flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl bg-[var(--surface-2)] hover:bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-xs font-medium cursor-pointer"
                                 >
                                   <Eye className="w-3.5 h-3.5 text-cyan-600 dark:text-cyan-300" />
-                                  View Document
+                                  Open File
                                 </button>
                                 {doc.permission === 'download' && (
                                   <a
@@ -1146,6 +1216,84 @@ export function App() {
                         })}
                       </div>
                     )}
+
+                    {/* Friendly Activity Feed Widget (Feature 4C) */}
+                    {route.kind === 'owned' && (
+                      <section
+                        aria-label="Recent activity"
+                        className="rounded-3xl vault-glass p-4 sm:p-6 space-y-4"
+                      >
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                          <div>
+                            <h3 className="text-base sm:text-lg font-bold flex items-center gap-2">
+                              <Activity className="w-4 h-4 text-cyan-500" />
+                              Recent activity
+                            </h3>
+                            <p className="text-xs text-[var(--text-muted)]">
+                              The latest 10 updates across your files.
+                            </p>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-2">
+                            <a
+                              href={api.auditCsvExportUrl(false)}
+                              className="min-h-11 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[var(--border-strong)] bg-[var(--surface-1)] hover:bg-[var(--surface-2)] text-xs font-medium"
+                            >
+                              <Download className="w-3.5 h-3.5" />
+                              Download my activity report (CSV)
+                            </a>
+                            <button
+                              type="button"
+                              onClick={() => navigate('/audit')}
+                              className="min-h-11 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[var(--surface-2)] hover:bg-[var(--bg-elevated)] text-xs font-medium cursor-pointer"
+                            >
+                              See all activity
+                            </button>
+                          </div>
+                        </div>
+
+                        {recentActivity.length === 0 ? (
+                          <p className="text-xs text-[var(--text-muted)] py-2">
+                            No activity yet—upload or share a file to see updates here.
+                          </p>
+                        ) : (
+                          <ul className="divide-y divide-[var(--border-subtle)]">
+                            {recentActivity.map((entry) => (
+                              <li
+                                key={entry.id}
+                                className="py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 text-xs sm:text-sm"
+                              >
+                                <span className="text-[var(--text-primary)]">
+                                  {formatAuditSentence(entry)}
+                                </span>
+                                <span className="text-[11px] text-[var(--text-muted)] shrink-0">
+                                  {formatFriendlyDateTime(entry.occurred_at)}
+                                </span>
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                      </section>
+                    )}
+                  </motion.div>
+                )}
+
+                {route.kind === 'people' && (
+                  <motion.div
+                    key="people"
+                    initial={{ opacity: 0, y: 8 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: -6 }}
+                  >
+                    <Suspense fallback={<RouteFallback />}>
+                      <WhoCanSeeView
+                        ownedDocs={ownedDocs}
+                        onOpenDocument={(id) => navigate(`/documents/${id}`)}
+                        onChanged={() => {
+                          void refreshDocuments();
+                        }}
+                      />
+                    </Suspense>
                   </motion.div>
                 )}
 
@@ -1185,7 +1333,7 @@ export function App() {
                         }}
                         onPageChange={setAuditPage}
                         onRefresh={refreshAudit}
-                        title="My Documents Audit Trail"
+                        title={COPY.landing.activityPreviewTitle}
                       />
                     </Suspense>
                   </motion.div>
@@ -1201,20 +1349,28 @@ export function App() {
                     {user.role !== 'admin' ? (
                       <div className="rounded-3xl vault-glass border-rose-500/35 p-8 sm:p-12 text-center space-y-4">
                         <ForbiddenIllustration />
-                        <span className={`inline-flex px-3 py-1 rounded-full font-mono text-xs font-semibold border ${SEMANTIC_BADGE.revoked}`}>
-                          403 • FORBIDDEN
+                        <span className={`inline-flex px-3 py-1 rounded-full text-xs font-semibold border ${SEMANTIC_BADGE.revoked}`}>
+                          Admin Only
                         </span>
-                        <h2 className="text-xl sm:text-2xl font-bold">Admin Access Required</h2>
+                        <h2 className="text-xl sm:text-2xl font-bold">{COPY.errors.noPermission}</h2>
                         <p className="text-sm text-[var(--text-muted)] max-w-md mx-auto">
-                          Only administrators can inspect the global system-wide audit ledger.
+                          {COPY.errors.adminOnly}
                         </p>
                         <button
                           type="button"
                           onClick={() => navigate('/')}
                           className="min-h-11 px-5 py-2.5 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 hover:brightness-110 text-white text-sm font-medium cursor-pointer"
                         >
-                          Return to My Documents
+                          Back to My Files
                         </button>
+                        <details className="max-w-sm mx-auto pt-2 text-xs text-[var(--text-muted)]">
+                          <summary className="cursor-pointer font-medium hover:text-[var(--text-primary)]">
+                            Show technical details
+                          </summary>
+                          <p className="mt-2 p-2.5 rounded-xl bg-[var(--surface-2)] font-mono text-[11px]">
+                            HTTP 403 Forbidden — Admin role required for /admin/audit.
+                          </p>
+                        </details>
                       </div>
                     ) : (
                       <Suspense fallback={<RouteFallback />}>
@@ -1246,10 +1402,28 @@ export function App() {
                           }}
                           onPageChange={setAuditPage}
                           onRefresh={refreshAudit}
-                          title="System-Wide Admin Audit Ledger"
+                          title="All Activity Across TrustVault (Admin)"
                         />
                       </Suspense>
                     )}
+                  </motion.div>
+                )}
+
+                {route.kind === 'help' && (
+                  <motion.div
+                    key="help"
+                    initial={{ opacity: 0, y: 8 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: -6 }}
+                  >
+                    <Suspense fallback={<RouteFallback />}>
+                      <HelpGlossaryView
+                        onReplayTour={() => {
+                          navigate('/');
+                          setTourOpen(true);
+                        }}
+                      />
+                    </Suspense>
                   </motion.div>
                 )}
 
@@ -1268,20 +1442,28 @@ export function App() {
                 {route.kind === 'notFound' && (
                   <div className="rounded-3xl vault-glass p-8 sm:p-12 text-center space-y-4">
                     <NotFoundIllustration />
-                    <span className="inline-flex px-3 py-1 rounded-full font-mono text-xs font-semibold bg-indigo-500/15 text-indigo-800 dark:text-indigo-200 border border-indigo-500/30">
-                      404 • NOT FOUND
+                    <span className="inline-flex px-3 py-1 rounded-full text-xs font-semibold bg-indigo-500/15 text-indigo-800 dark:text-indigo-200 border border-indigo-500/30">
+                      Not Found
                     </span>
-                    <h2 className="text-xl sm:text-2xl font-bold">Page Not Found</h2>
+                    <h2 className="text-xl sm:text-2xl font-bold">{COPY.errors.pageNotFound}</h2>
                     <p className="text-sm text-[var(--text-muted)] max-w-md mx-auto">
-                      The requested vault route does not exist.
+                      That page does not exist or may have moved.
                     </p>
                     <button
                       type="button"
                       onClick={() => navigate('/')}
                       className="min-h-11 px-5 py-2.5 rounded-xl bg-gradient-to-r from-indigo-600 to-cyan-600 hover:brightness-110 text-white text-sm font-medium cursor-pointer"
                     >
-                      Go Home
+                      Go to My Files
                     </button>
+                    <details className="max-w-sm mx-auto pt-2 text-xs text-[var(--text-muted)]">
+                      <summary className="cursor-pointer font-medium hover:text-[var(--text-primary)]">
+                        Show technical details
+                      </summary>
+                      <p className="mt-2 p-2.5 rounded-xl bg-[var(--surface-2)] font-mono text-[11px]">
+                        HTTP 404 — Unmatched client route.
+                      </p>
+                    </details>
                   </div>
                 )}
               </AnimatePresence>
@@ -1293,7 +1475,7 @@ export function App() {
             whileTap={{ scale: 0.94 }}
             type="button"
             onClick={() => setShowUpload(true)}
-            aria-label="Upload Document"
+            aria-label={COPY.nav.upload}
             className="md:hidden fixed right-4 bottom-[calc(4.75rem+env(safe-area-inset-bottom))] z-40 w-14 h-14 rounded-2xl bg-gradient-to-r from-indigo-600 via-violet-600 to-cyan-600 text-white shadow-xl flex items-center justify-center cursor-pointer"
           >
             <Plus className="w-6 h-6" />
@@ -1302,7 +1484,7 @@ export function App() {
           {/* Mobile Bottom Navigation Bar */}
           <nav
             aria-label="Mobile navigation"
-            className="md:hidden fixed bottom-0 inset-x-0 z-40 border-t border-[var(--border-subtle)] bg-[var(--surface-1)] backdrop-blur-xl px-2 pt-1.5 pb-[calc(0.375rem+env(safe-area-inset-bottom))] flex items-center justify-around"
+            className="md:hidden fixed bottom-0 inset-x-0 z-40 border-t border-[var(--border-subtle)] bg-[var(--surface-1)] backdrop-blur-xl px-1.5 pt-1.5 pb-[calc(0.375rem+env(safe-area-inset-bottom))] flex items-center justify-around"
           >
             {navItems.map((item) => {
               const Icon = item.icon;
@@ -1312,23 +1494,26 @@ export function App() {
                   key={item.path}
                   type="button"
                   onClick={() => navigate(item.path)}
-                  className={`relative min-h-11 min-w-11 flex-1 flex flex-col items-center justify-center gap-0.5 rounded-xl text-xs font-medium cursor-pointer ${
+                  className={`relative min-h-11 min-w-11 flex-1 flex flex-col items-center justify-center gap-0.5 rounded-xl text-[11px] font-medium cursor-pointer ${
                     active ? 'text-indigo-700 dark:text-cyan-300' : 'text-[var(--text-muted)]'
                   }`}
                 >
                   {active && (
                     <motion.span
                       layoutId="mobile-active-pill"
-                      className="absolute inset-x-2 inset-y-0.5 rounded-xl bg-indigo-500/15 border border-indigo-500/30"
+                      className="absolute inset-x-1 inset-y-0.5 rounded-xl bg-indigo-500/15 border border-indigo-500/30"
                       transition={{ type: 'spring', stiffness: 420, damping: 32 }}
                     />
                   )}
                   <Icon className="w-4 h-4 relative z-10" />
-                  <span className="relative z-10">{item.short}</span>
+                  <span className="relative z-10 truncate max-w-full px-0.5">{item.short}</span>
                 </button>
               );
             })}
           </nav>
+
+          {/* Interactive 5-Step Guided Tour */}
+          <GuidedTour open={tourOpen} onClose={() => setTourOpen(false)} />
 
           {/* Lazy Modals */}
           {showUpload && (
@@ -1376,10 +1561,10 @@ export function App() {
                   </motion.div>
                   <div>
                     <h2 id="delete-confirm-title" className="text-base font-semibold">
-                      Delete Document Permanently?
+                      Delete this file permanently?
                     </h2>
                     <p className="text-xs text-[var(--text-muted)]">
-                      File bytes are purged immediately and all active shares terminate. Audit logs remain intact.
+                      The file will be deleted right away and everyone you shared it with will lose access. Your activity history stays saved.
                     </p>
                   </div>
                 </div>
@@ -1392,14 +1577,14 @@ export function App() {
                     onClick={() => setDeleteTarget(null)}
                     className="min-h-11 px-4 rounded-xl border border-[var(--border-strong)] text-sm cursor-pointer"
                   >
-                    Cancel
+                    Keep file
                   </button>
                   <button
                     type="button"
                     onClick={confirmDeleteDocument}
                     className="min-h-11 px-4 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-sm font-medium cursor-pointer"
                   >
-                    Delete Permanently
+                    Delete permanently
                   </button>
                 </div>
               </div>
@@ -1420,7 +1605,7 @@ export function App() {
                   <button
                     type="button"
                     onClick={() => setDocAuditModal(null)}
-                    aria-label="Close document audit modal"
+                    aria-label="Close activity window"
                     className="min-h-11 min-w-11 inline-flex items-center justify-center rounded-xl hover:bg-[var(--surface-2)] cursor-pointer"
                   >
                     <X className="w-4 h-4" />

@@ -77,6 +77,21 @@ This log documents key design checkpoints, real mistakes or gaps caught during A
 - **Why it was wrong:** An `overflow-x-auto` container with no focusable children cannot be scrolled by keyboard-only users.
 - **What we did:** Added `tabIndex={0}`, `role="region"`, and `aria-label="Recent audit hash-chain blocks"` on the container and tuned the visible block window to 5 recent blocks so desktop `1440px` frames the entire chain cleanly while narrower viewports remain keyboard-scrollable.
 
+## 15. `ShareModal` Action Toolbar Crushed Grantee Name to Zero Width
+- **What happened:** During `verify-ui.mjs`, `page.waitForSelector('text=Bob Martinez')` timed out because Playwright reported the `<span class="truncate">Bob Martinez</span>` element as hidden inside `ShareModal.tsx`.
+- **Why it was wrong:** Putting the grantee info alongside 4 wide `shrink-0` controls (`Can view and download` select, `Change end date`, `Copy private link`, `Remove access`) in a single `sm:flex-row` inside `max-w-2xl` compressed the left `min-w-0` container to `0px`.
+- **What we did:** Separated the grantee header (avatar, name, email, permission/expiry badges) onto the top row and the action toolbar onto a wrapped second row so grantee names never clip at any viewport width.
+
+## 16. `1024px` Desktop Table Overflow & `320px` Hero Card Overlap
+- **What happened:** Multi-viewport Playwright checks caught `scrollWidth=1050 > innerWidth=1024` on the desktop file table, label truncation on `320px` dashboard stat cards, and slight overlap between the 3-column vault card elements in `VaultHeroIllustration.tsx` at `320px`.
+- **Why it was wrong:** The `1024px` viewport with an expanded `256px` sidebar leaves `720px` for the main column, which was exceeded by wide `"Shared with N people"` badges and `max-w-[280px]` filename widths.
+- **What we did:** Compacted `1024px` (`lg`) table cell padding/badges (`Shared (N)`), removed `truncate` on `320px` stat card titles, scaled `VaultHeroIllustration` columns down at `<640px`, and re-verified `0` horizontal scroll across `320`, `390`, `768`, `1024`, `1440`, and `1920`.
+
+## 17. Self-Hosted Hero Video Without `ffmpeg` & Dark Video Layer in Light Mode
+- **What happened:** Playwright's `recordVideo` failed because `ffmpeg-win64.exe` was not installed, and later screenshot inspection of `landing-light-1440.png` showed the dark hero `<video>` dimming the light-mode lavender background when `.dark` was toggled via DOM attribute.
+- **Why it was wrong:** Relying on an external `ffmpeg` binary fails in lean environments, and rendering dark media solely via React `theme === 'dark'` state misses external `.dark` class toggles.
+- **What we did:** Recorded the seamless 4-second `1280x720` loop directly in headless Chrome using `canvas.captureStream(30)` + `MediaRecorder` (`client/public/hero-bg.webm`, `172.3 KB`), and added `hidden dark:block` on the hero video/poster elements.
+
 ---
 
 ## MY OWN NOTES

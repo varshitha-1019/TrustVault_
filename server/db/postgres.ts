@@ -138,8 +138,10 @@ export class PostgresAdapter implements DbAdapter {
         granted_by TEXT NOT NULL REFERENCES users(id),
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL,
+        expires_at TEXT,
         revoked_at TEXT
       );
+      ALTER TABLE document_shares ADD COLUMN IF NOT EXISTS expires_at TEXT;
       CREATE INDEX IF NOT EXISTS idx_shares_doc_grantee ON document_shares(document_id, grantee_user_id);
       CREATE INDEX IF NOT EXISTS idx_shares_grantee ON document_shares(grantee_user_id);
       CREATE UNIQUE INDEX IF NOT EXISTS idx_shares_active_unique

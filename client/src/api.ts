@@ -159,12 +159,25 @@ export const api = {
     );
   },
 
-  grantOrUpdateShare(docId: string, email: string, permission: SharePermission) {
+  grantOrUpdateShare(
+    docId: string,
+    email: string,
+    permission: SharePermission,
+    expiresAt?: string | null
+  ) {
+    const payload: {
+      email: string;
+      permission: SharePermission;
+      expiresAt?: string | null;
+    } = { email, permission };
+    if (expiresAt !== undefined) {
+      payload.expiresAt = expiresAt;
+    }
     return requestJson<{ share: DocumentShare }>(
       `/api/documents/${encodeURIComponent(docId)}/shares`,
       {
         method: 'POST',
-        body: JSON.stringify({ email, permission }),
+        body: JSON.stringify(payload),
       }
     );
   },

@@ -1,31 +1,40 @@
-import { Suspense, lazy, useEffect, useMemo, useState, type FormEvent } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import {
   ArrowRight,
+  Briefcase,
   CheckCircle2,
-  Download,
+  ChevronDown,
   Eye,
   EyeOff,
   FileKey2,
   FileText,
+  GraduationCap,
+  Landmark,
   Link2,
   Lock,
   LogIn,
   Menu,
   Play,
+  Scale,
   ShieldAlert,
   ShieldCheck,
   Sparkles,
   Unlink,
-  Upload,
   UserPlus,
   X,
   ZapOff,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { api, ApiError } from '../api';
+import { COPY, toPlainErrorMessage } from '../copy';
 import type { User } from '../types';
 import { FocusDialog } from './FocusDialog';
+import {
+  StepChooseIllustration,
+  StepTakeBackIllustration,
+  StepUploadIllustration,
+} from './Illustrations';
 import { ThemeToggle } from './ThemeToggle';
 
 const HeroCanvas = lazy(() => import('./HeroCanvas'));
@@ -37,57 +46,32 @@ interface AuthScreenProps {
   onToggleTheme: () => void;
 }
 
-const HERO_WORDS_LEAD = ['Confidential', 'sharing', 'where'];
-const HERO_WORDS_ACCENT = ['revoked', 'means', 'gone.'];
-
-const TRUST_STATS = [
-  { metric: '404', label: 'for strangers & revoked links', accent: 'text-rose-600 dark:text-rose-300' },
-  { metric: '0', label: 'stale links after revoke', accent: 'text-cyan-700 dark:text-cyan-300' },
-  { metric: 'SHA-256', label: 'chained append-only audit', accent: 'text-emerald-700 dark:text-emerald-300' },
-  { metric: 'G1–G5', label: 'server-enforced guarantees', accent: 'text-violet-700 dark:text-violet-300' },
-];
-
-const GUARANTEES = [
+const PROMISE_STYLES = [
   {
-    code: 'G1',
-    title: 'Zero Unauthorized Access',
-    desc: 'Private by default. Non-owners, strangers, and deleted IDs receive identical 404 responses on every route.',
     icon: ShieldCheck,
     glow: 'group-hover:shadow-indigo-500/20',
     badge: 'bg-indigo-500/15 text-indigo-800 dark:text-indigo-200 border-indigo-500/35',
     iconColor: 'text-indigo-600 dark:text-indigo-300',
   },
   {
-    code: 'G2',
-    title: 'Instant Revocation',
-    desc: 'Revoking access sets revoked_at immediately, killing direct IDs, download URLs, and share tokens in one click.',
     icon: ZapOff,
     glow: 'group-hover:shadow-rose-500/20',
     badge: 'bg-rose-500/15 text-rose-800 dark:text-rose-200 border-rose-500/35',
     iconColor: 'text-rose-600 dark:text-rose-300',
   },
   {
-    code: 'G3',
-    title: 'Server-Enforced Levels',
-    desc: 'VIEW-only recipients stream safely inline and receive 403 Forbidden on /download with zero self-escalation.',
     icon: EyeOff,
     glow: 'group-hover:shadow-cyan-500/20',
     badge: 'bg-cyan-500/15 text-cyan-800 dark:text-cyan-200 border-cyan-500/35',
     iconColor: 'text-cyan-700 dark:text-cyan-300',
   },
   {
-    code: 'G4',
-    title: 'Owner Sovereignty',
-    desc: 'Only the document owner or an admin can grant, upgrade, revoke shares, purge bytes, or inspect doc audit.',
     icon: FileKey2,
     glow: 'group-hover:shadow-violet-500/20',
     badge: 'bg-violet-500/15 text-violet-800 dark:text-violet-200 border-violet-500/35',
     iconColor: 'text-violet-700 dark:text-violet-300',
   },
   {
-    code: 'G5',
-    title: 'Tamper-Evident Ledger',
-    desc: 'Every upload, share, view, download, and denial is SHA-256 chained and guarded by database triggers.',
     icon: CheckCircle2,
     glow: 'group-hover:shadow-emerald-500/20',
     badge: 'bg-emerald-500/15 text-emerald-800 dark:text-emerald-200 border-emerald-500/35',
@@ -95,33 +79,59 @@ const GUARANTEES = [
   },
 ];
 
-const HOW_IT_WORKS = [
-  {
-    step: '01',
-    title: 'Upload Privately',
-    desc: 'Files are magic-byte sniffed and stored inside database blobs—never exposed in a static directory.',
-    icon: Upload,
-  },
-  {
-    step: '02',
-    title: 'Grant Exact Access',
-    desc: 'Assign VIEW or DOWNLOAD per colleague and upgrade or downgrade permissions at any time.',
-    icon: Lock,
-  },
-  {
-    step: '03',
-    title: 'Revoke & Prove It',
-    desc: 'One click severs every link immediately while the hash-chained ledger proves who accessed what.',
-    icon: ShieldCheck,
-  },
-];
+const AUDIENCE_ICONS = [Briefcase, Scale, Landmark, GraduationCap];
 
 const CHAIN_DEMO = [
-  { seq: 101, action: 'upload', actor: 'alice@corp', prev: '000000', hash: '9f4a21c8', badge: 'bg-cyan-500/15 text-cyan-800 dark:text-cyan-200 border-cyan-500/35' },
-  { seq: 102, action: 'share', actor: 'bob (VIEW)', prev: '9f4a21', hash: '3e8b77d2', badge: 'bg-emerald-500/15 text-emerald-800 dark:text-emerald-200 border-emerald-500/35' },
-  { seq: 103, action: 'view', actor: 'bob@corp', prev: '3e8b77', hash: '71c0e4a9', badge: 'bg-indigo-500/15 text-indigo-800 dark:text-indigo-200 border-indigo-500/35' },
-  { seq: 104, action: 'revoke', actor: 'alice@corp', prev: '71c0e4', hash: 'd9bfb183', badge: 'bg-amber-500/15 text-amber-800 dark:text-amber-200 border-amber-500/35' },
-  { seq: 105, action: 'access_denied', actor: 'bob (404)', prev: 'd9bfb1', hash: '5ac3e544', badge: 'bg-rose-500/15 text-rose-800 dark:text-rose-200 border-rose-500/35' },
+  {
+    seq: 101,
+    action: COPY.auditActions.upload,
+    who: 'Alice uploaded',
+    what: 'Budget.pdf',
+    when: 'Today, 3:10 PM',
+    prev: '000000',
+    entry: '9f4a21c8',
+    badge: 'bg-cyan-500/15 text-cyan-800 dark:text-cyan-200 border-cyan-500/35',
+  },
+  {
+    seq: 102,
+    action: COPY.auditActions.share,
+    who: 'Alice shared',
+    what: 'Bob (Can view only)',
+    when: 'Today, 3:12 PM',
+    prev: '9f4a21',
+    entry: '3e8b77d2',
+    badge: 'bg-emerald-500/15 text-emerald-800 dark:text-emerald-200 border-emerald-500/35',
+  },
+  {
+    seq: 103,
+    action: COPY.auditActions.view,
+    who: 'Bob viewed',
+    what: 'Budget.pdf',
+    when: 'Today, 3:18 PM',
+    prev: '3e8b77',
+    entry: '71c0e4a9',
+    badge: 'bg-indigo-500/15 text-indigo-800 dark:text-indigo-200 border-indigo-500/35',
+  },
+  {
+    seq: 104,
+    action: COPY.auditActions.revoke,
+    who: 'Alice removed',
+    what: "Bob's access",
+    when: 'Today, 3:40 PM',
+    prev: '71c0e4',
+    entry: 'd9bfb183',
+    badge: 'bg-amber-500/15 text-amber-800 dark:text-amber-200 border-amber-500/35',
+  },
+  {
+    seq: 105,
+    action: COPY.auditActions.access_denied,
+    who: 'Blocked Bob',
+    what: 'Old link stopped',
+    when: 'Today, 3:42 PM',
+    prev: 'd9bfb1',
+    entry: '5ac3e544',
+    badge: 'bg-rose-500/15 text-rose-800 dark:text-rose-200 border-rose-500/35',
+  },
 ];
 
 function computePasswordStrength(pw: string): { score: number; label: string; color: string } {
@@ -154,6 +164,8 @@ export function AuthScreen({ onAuthenticated, theme, onToggleTheme }: AuthScreen
 
   const [activeBlockIdx, setActiveBlockIdx] = useState(0);
   const [simulateTamper, setSimulateTamper] = useState(false);
+  const [openFaqIdx, setOpenFaqIdx] = useState<number | null>(0);
+  const videoRef = useRef<HTMLVideoElement>(null);
 
   useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 14);
@@ -171,6 +183,25 @@ export function AuthScreen({ onAuthenticated, theme, onToggleTheme }: AuthScreen
     return () => window.clearInterval(id);
   }, [reducedMotion]);
 
+  // Pause hero video when tab is hidden or reduced motion is requested
+  useEffect(() => {
+    const v = videoRef.current;
+    if (!v) return;
+    const sync = () => {
+      if (reducedMotion || document.visibilityState === 'hidden') {
+        v.pause();
+      } else {
+        v.play().catch(() => {});
+      }
+    };
+    sync();
+    document.addEventListener('visibilitychange', sync);
+    return () => document.removeEventListener('visibilitychange', sync);
+  }, [reducedMotion]);
+
+  const closeAuthModal = useCallback(() => setAuthModalOpen(false), []);
+  const closeMobileMenu = useCallback(() => setMobileMenuOpen(false), []);
+
   function openAuth(nextMode: 'login' | 'signup') {
     setMode(nextMode);
     setError(null);
@@ -185,7 +216,7 @@ export function AuthScreen({ onAuthenticated, theme, onToggleTheme }: AuthScreen
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     if (emailInvalid) {
-      setError('Please enter a valid work email address.');
+      setError('Please enter a valid email address.');
       return;
     }
     if (passwordTooShort) {
@@ -200,11 +231,14 @@ export function AuthScreen({ onAuthenticated, theme, onToggleTheme }: AuthScreen
         mode === 'login'
           ? await api.login({ email, password })
           : await api.signup({ email, name, password });
-      toast.success(mode === 'login' ? `Welcome back, ${res.user.name}` : 'Vault account created');
+      toast.success(mode === 'login' ? `Welcome back, ${res.user.name}` : 'Your account is ready');
       setAuthModalOpen(false);
       onAuthenticated(res.user);
     } catch (err) {
-      const msg = err instanceof ApiError ? err.message : 'Authentication failed';
+      const msg =
+        err instanceof ApiError
+          ? toPlainErrorMessage(err.message, err.status)
+          : COPY.errors.generic;
       setError(msg);
       toast.error(msg);
     } finally {
@@ -213,10 +247,17 @@ export function AuthScreen({ onAuthenticated, theme, onToggleTheme }: AuthScreen
   }
 
   const navLinks = [
-    { href: '#guarantees', label: 'Guarantees' },
+    { href: '#promises', label: 'Our 5 promises' },
     { href: '#how-it-works', label: 'How it works' },
-    { href: '#audit-chain', label: 'Audit Chain' },
-    { href: '#preview', label: 'Preview' },
+    { href: '#who-for', label: 'Who it is for' },
+    { href: '#activity-history', label: 'Activity history' },
+    { href: '#faq', label: 'Questions' },
+  ];
+
+  const stepIllustrations = [
+    StepUploadIllustration,
+    StepChooseIllustration,
+    StepTakeBackIllustration,
   ];
 
   return (
@@ -241,19 +282,21 @@ export function AuthScreen({ onAuthenticated, theme, onToggleTheme }: AuthScreen
                 <ShieldCheck className="w-4 h-4 text-indigo-600 dark:text-cyan-300" />
               </div>
             </div>
-            <span className="font-bold tracking-tight text-base sm:text-lg truncate">TrustVault</span>
+            <span className="font-bold tracking-tight text-base sm:text-lg truncate">
+              {COPY.brand.name}
+            </span>
             <span className="hidden xl:inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-medium bg-indigo-500/15 text-indigo-800 dark:text-indigo-200 border border-indigo-500/30">
               <Sparkles className="w-3 h-3" />
-              Zero-Trust
+              {COPY.brand.badge}
             </span>
           </a>
 
-          <nav aria-label="Landing sections" className="hidden lg:flex items-center gap-1">
+          <nav aria-label="Page sections" className="hidden lg:flex items-center gap-1">
             {navLinks.map((item) => (
               <a
                 key={item.href}
                 href={item.href}
-                className="min-h-11 inline-flex items-center px-3.5 rounded-xl text-sm font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-2)] transition"
+                className="min-h-11 inline-flex items-center px-3 rounded-xl text-sm font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-2)] transition"
               >
                 {item.label}
               </a>
@@ -267,7 +310,7 @@ export function AuthScreen({ onAuthenticated, theme, onToggleTheme }: AuthScreen
               onClick={() => openAuth('login')}
               className="hidden sm:inline-flex min-h-11 items-center px-4 rounded-xl border border-[var(--border-strong)] bg-[var(--surface-1)] hover:bg-[var(--surface-2)] text-sm font-medium cursor-pointer transition"
             >
-              Sign in
+              {COPY.nav.signIn}
             </button>
             <div className="hidden sm:block p-[1.5px] rounded-xl cta-gradient-border">
               <button
@@ -275,13 +318,13 @@ export function AuthScreen({ onAuthenticated, theme, onToggleTheme }: AuthScreen
                 onClick={() => openAuth('signup')}
                 className="min-h-11 inline-flex items-center gap-1.5 px-4 rounded-[10.5px] bg-[#0b0d24] text-white text-sm font-medium cursor-pointer tv-btn-sheen"
               >
-                Get started free
+                {COPY.nav.getStarted}
               </button>
             </div>
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
-              aria-label="Open navigation menu"
+              aria-label="Open menu"
               className="lg:hidden min-h-11 min-w-11 inline-flex items-center justify-center rounded-xl border border-[var(--border-strong)] bg-[var(--surface-1)] text-[var(--text-primary)] cursor-pointer"
             >
               <Menu className="w-5 h-5" />
@@ -293,12 +336,31 @@ export function AuthScreen({ onAuthenticated, theme, onToggleTheme }: AuthScreen
       <main id="hero-main" className="relative z-10 flex-1">
         {/* HERO SECTION */}
         <section className="relative min-h-[calc(100dvh-4rem)] flex items-center py-10 sm:py-16 lg:py-20 overflow-hidden vault-grid-bg">
-          {/* Aurora blobs + particle canvas */}
           <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
+            {/* Self-hosted hero video in dark mode with static poster & reduced-motion fallback */}
+            {theme === 'dark' && !reducedMotion ? (
+              <video
+                ref={videoRef}
+                src="/hero-bg.webm"
+                poster="/hero-poster.svg"
+                muted
+                loop
+                playsInline
+                autoPlay
+                className="hidden dark:block absolute inset-0 w-full h-full object-cover opacity-55"
+              />
+            ) : (
+              theme === 'dark' && (
+                <img
+                  src="/hero-poster.svg"
+                  alt=""
+                  className="hidden dark:block absolute inset-0 w-full h-full object-cover opacity-55"
+                />
+              )
+            )}
             <div className="aurora-blob absolute -top-28 -left-24 w-96 h-96 rounded-full bg-indigo-600/25 blur-[110px]" />
             <div className="aurora-blob absolute top-1/4 right-1/4 w-80 h-80 rounded-full bg-violet-600/20 blur-[110px]" />
             <div className="aurora-blob absolute bottom-0 right-0 w-96 h-96 rounded-full bg-cyan-500/20 blur-[110px]" />
-            <div className="aurora-blob absolute bottom-10 left-1/3 w-72 h-72 rounded-full bg-pink-500/12 blur-[110px]" />
             <Suspense fallback={null}>
               <HeroCanvas theme={theme} />
             </Suspense>
@@ -313,14 +375,14 @@ export function AuthScreen({ onAuthenticated, theme, onToggleTheme }: AuthScreen
                 className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full border border-indigo-500/35 bg-[var(--surface-1)] backdrop-blur-md text-xs font-medium text-indigo-800 dark:text-indigo-200 shadow-sm"
               >
                 <span className="w-2 h-2 rounded-full bg-cyan-400" />
-                <span>Server-Enforced Confidentiality &amp; SHA-256 Audit</span>
+                <span>{COPY.landing.pill}</span>
               </motion.div>
 
               <h1
                 className="font-extrabold tracking-tight leading-[1.06]"
                 style={{ fontSize: 'var(--text-hero)' }}
               >
-                {HERO_WORDS_LEAD.map((word, idx) => (
+                {COPY.landing.heroWordsLead.map((word, idx) => (
                   <motion.span
                     key={word}
                     initial={reducedMotion ? false : { opacity: 0, y: 14 }}
@@ -332,7 +394,7 @@ export function AuthScreen({ onAuthenticated, theme, onToggleTheme }: AuthScreen
                   </motion.span>
                 ))}
                 <span className="hero-gradient-text inline-block">
-                  {HERO_WORDS_ACCENT.map((word, idx) => (
+                  {COPY.landing.heroWordsAccent.map((word, idx) => (
                     <motion.span
                       key={word}
                       initial={reducedMotion ? false : { opacity: 0, y: 14 }}
@@ -352,10 +414,7 @@ export function AuthScreen({ onAuthenticated, theme, onToggleTheme }: AuthScreen
                 transition={{ duration: 0.4, delay: 0.32 }}
                 className="text-base sm:text-lg text-[var(--text-secondary)] max-w-xl leading-relaxed"
               >
-                Upload sensitive documents privately by default, enforce{' '}
-                <span className="font-semibold text-[var(--text-primary)]">VIEW</span> vs{' '}
-                <span className="font-semibold text-[var(--text-primary)]">DOWNLOAD</span> on every
-                server byte stream, and sever revoked links with cryptographic proof.
+                {COPY.landing.heroSubheading}
               </motion.p>
 
               <motion.div
@@ -370,7 +429,7 @@ export function AuthScreen({ onAuthenticated, theme, onToggleTheme }: AuthScreen
                     onClick={() => openAuth('signup')}
                     className="min-h-12 inline-flex items-center justify-center gap-2 px-6 py-3 rounded-[14px] bg-[#090b1e] hover:bg-[#0f1333] text-white text-sm sm:text-base font-semibold cursor-pointer tv-btn-sheen"
                   >
-                    Get started free
+                    {COPY.nav.getStarted}
                     <ArrowRight className="w-4 h-4 text-cyan-300" />
                   </button>
                 </div>
@@ -381,27 +440,20 @@ export function AuthScreen({ onAuthenticated, theme, onToggleTheme }: AuthScreen
                   className="min-h-12 inline-flex items-center justify-center gap-2 px-6 py-3 rounded-2xl vault-glass hover:border-indigo-500/45 text-sm sm:text-base font-semibold cursor-pointer transition tv-btn-sheen"
                 >
                   <LogIn className="w-4 h-4 text-indigo-600 dark:text-cyan-300" />
-                  Sign in
+                  {COPY.nav.signIn}
                 </button>
               </motion.div>
 
               <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs text-[var(--text-muted)] pt-1">
-                <span className="inline-flex items-center gap-1.5">
-                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" />
-                  Private by default
-                </span>
-                <span className="inline-flex items-center gap-1.5">
-                  <CheckCircle2 className="w-3.5 h-3.5 text-cyan-500" />
-                  No static file URLs
-                </span>
-                <span className="inline-flex items-center gap-1.5">
-                  <CheckCircle2 className="w-3.5 h-3.5 text-violet-500" />
-                  404 isolation for strangers
-                </span>
+                {COPY.landing.heroChecks.map((check) => (
+                  <span key={check} className="inline-flex items-center gap-1.5">
+                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" />
+                    {check}
+                  </span>
+                ))}
               </div>
             </div>
 
-            {/* Hero 3D Interactive Vault Visual */}
             <motion.div
               initial={reducedMotion ? false : { opacity: 0, scale: 0.96, y: 14 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
@@ -419,50 +471,62 @@ export function AuthScreen({ onAuthenticated, theme, onToggleTheme }: AuthScreen
           </div>
         </section>
 
-        {/* TRUST / STAT STRIP */}
+        {/* TRUST STRIP */}
         <section className="max-w-7xl mx-auto px-4 sm:px-6 -mt-4 pb-12">
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-            {TRUST_STATS.map((item, idx) => (
-              <motion.div
-                key={item.label}
-                initial={reducedMotion ? false : { opacity: 0, y: 14 }}
-                whileInView={{ opacity: 1, y: 0 }}
-                viewport={{ once: true, amount: 0.2 }}
-                transition={{ duration: 0.35, delay: idx * 0.06 }}
-                className="p-4 sm:p-5 rounded-2xl vault-glass text-center sm:text-left"
-              >
-                <div className={`text-2xl sm:text-3xl font-extrabold font-mono tracking-tight ${item.accent}`}>
-                  {item.metric}
-                </div>
-                <div className="text-xs sm:text-sm text-[var(--text-muted)] mt-1">{item.label}</div>
-              </motion.div>
-            ))}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+            {COPY.landing.stats.map((item, idx) => {
+              const toneCls =
+                item.tone === 'rose'
+                  ? 'text-rose-600 dark:text-rose-300'
+                  : item.tone === 'cyan'
+                    ? 'text-cyan-700 dark:text-cyan-300'
+                    : item.tone === 'emerald'
+                      ? 'text-emerald-700 dark:text-emerald-300'
+                      : 'text-violet-700 dark:text-violet-300';
+              return (
+                <motion.div
+                  key={item.label}
+                  initial={reducedMotion ? false : { opacity: 0, y: 14 }}
+                  whileInView={{ opacity: 1, y: 0 }}
+                  viewport={{ once: true, amount: 0.2 }}
+                  transition={{ duration: 0.35, delay: idx * 0.06 }}
+                  className="p-4 sm:p-5 rounded-2xl vault-glass"
+                >
+                  <div className={`text-xl sm:text-2xl font-extrabold tracking-tight ${toneCls}`}>
+                    {item.metric}
+                  </div>
+                  <div className="text-xs sm:text-sm text-[var(--text-secondary)] mt-1 leading-relaxed">
+                    {item.label}
+                  </div>
+                </motion.div>
+              );
+            })}
           </div>
         </section>
 
-        {/* FIVE GUARANTEES (G1-G5) */}
-        <section id="guarantees" className="max-w-7xl mx-auto px-4 sm:px-6 py-12 sm:py-16 space-y-8">
+        {/* 5 PROMISES WE KEEP */}
+        <section id="promises" className="max-w-7xl mx-auto px-4 sm:px-6 py-12 sm:py-16 space-y-8">
           <motion.div
             initial={reducedMotion ? false : { opacity: 0, y: 14 }}
             whileInView={{ opacity: 1, y: 0 }}
             viewport={{ once: true, amount: 0.2 }}
             className="max-w-2xl space-y-2"
           >
-            <span className="font-mono text-xs font-semibold uppercase tracking-wider text-indigo-600 dark:text-cyan-300">
-              Verified Architecture
+            <span className="text-xs font-semibold uppercase tracking-wider text-indigo-600 dark:text-cyan-300">
+              Built-in Protection
             </span>
             <h2 className="text-2xl sm:text-4xl font-bold tracking-tight">
-              Five server-enforced guarantees
+              {COPY.landing.promisesHeading}
             </h2>
             <p className="text-sm sm:text-base text-[var(--text-secondary)]">
-              Security is never a client-side toggle. Every route, blob stream, and audit row enforces
-              G1–G5 inside the server and database.
+              {COPY.landing.promisesSubheading}
             </p>
           </motion.div>
 
           <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            {GUARANTEES.map((g, idx) => {
-              const Icon = g.icon;
+            {COPY.landing.promises.map((g, idx) => {
+              const style = PROMISE_STYLES[idx]!;
+              const Icon = style.icon;
               return (
                 <motion.article
                   key={g.code}
@@ -471,7 +535,7 @@ export function AuthScreen({ onAuthenticated, theme, onToggleTheme }: AuthScreen
                   viewport={{ once: true, amount: 0.15 }}
                   transition={{ duration: 0.35, delay: idx * 0.06 }}
                   whileHover={reducedMotion ? undefined : { y: -4 }}
-                  className={`group p-5 sm:p-6 rounded-3xl vault-glass vault-card-lift space-y-3 ${g.glow} ${
+                  className={`group p-5 sm:p-6 rounded-3xl vault-glass vault-card-lift space-y-3 ${style.glow} ${
                     idx === 4 ? 'sm:col-span-2 lg:col-span-1' : ''
                   }`}
                 >
@@ -479,23 +543,25 @@ export function AuthScreen({ onAuthenticated, theme, onToggleTheme }: AuthScreen
                     <motion.div
                       whileHover={reducedMotion ? undefined : { rotate: [0, -8, 8, 0] }}
                       transition={{ duration: 0.45 }}
-                      className={`w-11 h-11 rounded-2xl bg-[var(--surface-2)] border border-[var(--border-subtle)] flex items-center justify-center ${g.iconColor}`}
+                      className={`w-11 h-11 rounded-2xl bg-[var(--surface-2)] border border-[var(--border-subtle)] flex items-center justify-center ${style.iconColor}`}
                     >
                       <Icon className="w-5 h-5" />
                     </motion.div>
-                    <span className={`font-mono text-xs font-bold px-2.5 py-0.5 rounded-full border ${g.badge}`}>
+                    <span className={`text-xs font-bold px-2.5 py-0.5 rounded-full border ${style.badge}`}>
                       {g.code}
                     </span>
                   </div>
                   <h3 className="text-base sm:text-lg font-semibold">{g.title}</h3>
-                  <p className="text-xs sm:text-sm text-[var(--text-muted)] leading-relaxed">{g.desc}</p>
+                  <p className="text-xs sm:text-sm text-[var(--text-muted)] leading-relaxed">
+                    {g.desc}
+                  </p>
                 </motion.article>
               );
             })}
           </div>
         </section>
 
-        {/* 3-STEP HOW IT WORKS WITH CONNECTING LINE */}
+        {/* 3-STEP HOW IT WORKS WITH ILLUSTRATIONS */}
         <section id="how-it-works" className="max-w-7xl mx-auto px-4 sm:px-6 py-12 sm:py-16 space-y-8">
           <motion.div
             initial={reducedMotion ? false : { opacity: 0, y: 14 }}
@@ -503,19 +569,21 @@ export function AuthScreen({ onAuthenticated, theme, onToggleTheme }: AuthScreen
             viewport={{ once: true, amount: 0.2 }}
             className="text-center max-w-2xl mx-auto space-y-2"
           >
-            <span className="font-mono text-xs font-semibold uppercase tracking-wider text-violet-700 dark:text-violet-300">
-              Workflow
+            <span className="text-xs font-semibold uppercase tracking-wider text-violet-700 dark:text-violet-300">
+              Simple Workflow
             </span>
             <h2 className="text-2xl sm:text-4xl font-bold tracking-tight">
-              Three steps from upload to proof
+              {COPY.landing.howItWorksHeading}
             </h2>
+            <p className="text-sm text-[var(--text-secondary)]">
+              {COPY.landing.howItWorksSubheading}
+            </p>
           </motion.div>
 
           <div className="relative">
-            {/* Animated connecting line (desktop) */}
             <div
               aria-hidden="true"
-              className="hidden lg:block absolute top-11 left-[16%] right-[16%] h-0.5 bg-[var(--border-subtle)] overflow-hidden"
+              className="hidden lg:block absolute top-14 left-[16%] right-[16%] h-0.5 bg-[var(--border-subtle)] overflow-hidden"
             >
               <motion.div
                 initial={reducedMotion ? false : { scaleX: 0 }}
@@ -527,8 +595,8 @@ export function AuthScreen({ onAuthenticated, theme, onToggleTheme }: AuthScreen
             </div>
 
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 sm:gap-6 relative z-10">
-              {HOW_IT_WORKS.map((item, idx) => {
-                const Icon = item.icon;
+              {COPY.landing.howItWorksSteps.map((item, idx) => {
+                const Illustration = stepIllustrations[idx]!;
                 return (
                   <motion.div
                     key={item.step}
@@ -538,13 +606,11 @@ export function AuthScreen({ onAuthenticated, theme, onToggleTheme }: AuthScreen
                     transition={{ duration: 0.35, delay: idx * 0.1 }}
                     className="p-6 rounded-3xl vault-glass space-y-3"
                   >
-                    <div className="flex items-center gap-3">
-                      <div className="w-11 h-11 rounded-2xl bg-gradient-to-br from-indigo-500 to-cyan-500 text-white flex items-center justify-center shadow-lg">
-                        <Icon className="w-5 h-5" />
-                      </div>
-                      <span className="font-mono text-xs font-bold text-indigo-700 dark:text-cyan-300">
-                        STEP {item.step}
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold px-2.5 py-1 rounded-full bg-indigo-500/15 text-indigo-800 dark:text-cyan-300 border border-indigo-500/30">
+                        {item.step}
                       </span>
+                      <Illustration />
                     </div>
                     <h3 className="text-lg font-semibold">{item.title}</h3>
                     <p className="text-sm text-[var(--text-muted)] leading-relaxed">{item.desc}</p>
@@ -555,8 +621,51 @@ export function AuthScreen({ onAuthenticated, theme, onToggleTheme }: AuthScreen
           </div>
         </section>
 
-        {/* LIVE AUDIT CHAIN VISUAL */}
-        <section id="audit-chain" className="max-w-7xl mx-auto px-4 sm:px-6 py-12 sm:py-16">
+        {/* WHO IS IT FOR */}
+        <section id="who-for" className="max-w-7xl mx-auto px-4 sm:px-6 py-12 sm:py-16 space-y-8">
+          <div className="max-w-2xl space-y-2">
+            <span className="text-xs font-semibold uppercase tracking-wider text-cyan-700 dark:text-cyan-300">
+              Real-World Uses
+            </span>
+            <h2 className="text-2xl sm:text-4xl font-bold tracking-tight">
+              {COPY.landing.whoIsItForHeading}
+            </h2>
+            <p className="text-sm sm:text-base text-[var(--text-secondary)]">
+              {COPY.landing.whoIsItForSubheading}
+            </p>
+          </div>
+
+          <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            {COPY.landing.audiences.map((aud, idx) => {
+              const Icon = AUDIENCE_ICONS[idx]!;
+              return (
+                <motion.div
+                  key={aud.role}
+                  initial={reducedMotion ? false : { opacity: 0, y: 14 }}
+                  whileInView={{ opacity: 1, y: 0 }}
+                  viewport={{ once: true, amount: 0.15 }}
+                  transition={{ duration: 0.3, delay: idx * 0.06 }}
+                  whileHover={reducedMotion ? undefined : { y: -3 }}
+                  className="p-5 rounded-3xl vault-glass vault-card-lift space-y-3"
+                >
+                  <div className="w-11 h-11 rounded-2xl bg-gradient-to-br from-indigo-500/20 to-cyan-500/20 border border-indigo-500/30 flex items-center justify-center text-indigo-600 dark:text-cyan-300">
+                    <Icon className="w-5 h-5" />
+                  </div>
+                  <div className="text-xs font-semibold text-indigo-700 dark:text-cyan-300">
+                    {aud.role}
+                  </div>
+                  <h3 className="text-base font-bold">{aud.title}</h3>
+                  <p className="text-xs sm:text-sm text-[var(--text-muted)] leading-relaxed">
+                    {aud.desc}
+                  </p>
+                </motion.div>
+              );
+            })}
+          </div>
+        </section>
+
+        {/* ACTIVITY HISTORY PREVIEW */}
+        <section id="activity-history" className="max-w-7xl mx-auto px-4 sm:px-6 py-12 sm:py-16">
           <motion.div
             initial={reducedMotion ? false : { opacity: 0, y: 18 }}
             whileInView={{ opacity: 1, y: 0 }}
@@ -565,15 +674,14 @@ export function AuthScreen({ onAuthenticated, theme, onToggleTheme }: AuthScreen
           >
             <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
               <div className="space-y-1">
-                <span className="font-mono text-xs font-semibold uppercase tracking-wider text-emerald-700 dark:text-emerald-300">
-                  Cryptographic Integrity
+                <span className="text-xs font-semibold uppercase tracking-wider text-emerald-700 dark:text-emerald-300">
+                  Always Accurate
                 </span>
                 <h2 className="text-2xl sm:text-3xl font-bold tracking-tight">
-                  Live SHA-256 Hash-Chained Audit Ledger
+                  {COPY.landing.activityPreviewTitle}
                 </h2>
                 <p className="text-sm text-[var(--text-secondary)] max-w-2xl">
-                  Every event links to the previous entry&apos;s SHA-256 digest. If any row were altered,
-                  the verification chain immediately pinpoints the exact broken sequence number.
+                  {COPY.landing.activityPreviewDesc}
                 </p>
               </div>
 
@@ -590,12 +698,12 @@ export function AuthScreen({ onAuthenticated, theme, onToggleTheme }: AuthScreen
                   {simulateTamper ? (
                     <>
                       <ShieldCheck className="w-4 h-4" />
-                      Restore Verified Chain
+                      {COPY.landing.restoreChainBtn}
                     </>
                   ) : (
                     <>
                       <ShieldAlert className="w-4 h-4" />
-                      Simulate Tamper
+                      {COPY.landing.simulateTamperBtn}
                     </>
                   )}
                 </button>
@@ -620,22 +728,22 @@ export function AuthScreen({ onAuthenticated, theme, onToggleTheme }: AuthScreen
                   {simulateTamper ? (
                     <>
                       <ShieldAlert className="w-4 h-4" />
-                      Chain broken at #103 — prev_hash mismatch detected
+                      {COPY.landing.activityPreviewBroken}
                     </>
                   ) : (
                     <>
                       <ShieldCheck className="w-4 h-4" />
-                      Chain verified • 5 sequential SHA-256 blocks intact
+                      {COPY.landing.activityPreviewOk}
                     </>
                   )}
                 </span>
-                <span className="font-mono text-[var(--text-muted)]">APPEND-ONLY + DB TRIGGERS</span>
+                <span className="text-[var(--text-muted)]">Protected against edits or deletion</span>
               </div>
 
               <div
                 tabIndex={0}
                 role="region"
-                aria-label="Interactive audit hash-chain preview"
+                aria-label="Interactive activity history chain"
                 className="flex items-stretch gap-2 overflow-x-auto pb-2"
               >
                 {CHAIN_DEMO.map((block, i) => {
@@ -644,7 +752,7 @@ export function AuthScreen({ onAuthenticated, theme, onToggleTheme }: AuthScreen
                   return (
                     <div key={block.seq} className="flex items-center gap-2 shrink-0">
                       <div
-                        className={`min-w-[168px] p-3.5 rounded-2xl border font-mono text-xs transition-all ${
+                        className={`min-w-[176px] p-3.5 rounded-2xl border text-xs transition-all ${
                           isBroken
                             ? 'bg-rose-500/15 border-rose-500/50 text-rose-900 dark:text-rose-100'
                             : isActive
@@ -654,18 +762,18 @@ export function AuthScreen({ onAuthenticated, theme, onToggleTheme }: AuthScreen
                       >
                         <div className="flex items-center justify-between gap-2">
                           <span className="font-bold">#{block.seq}</span>
-                          <span className={`font-sans text-[11px] font-semibold px-2 py-0.5 rounded-full border ${block.badge}`}>
+                          <span className={`text-[11px] font-semibold px-2 py-0.5 rounded-full border ${block.badge}`}>
                             {block.action}
                           </span>
                         </div>
-                        <div className="text-[11px] font-sans text-[var(--text-secondary)] mt-1.5 truncate">
-                          {block.actor}
+                        <div className="font-semibold text-[var(--text-primary)] mt-2 truncate">
+                          {block.who}
+                        </div>
+                        <div className="text-[11px] text-[var(--text-secondary)] truncate">
+                          {block.what}
                         </div>
                         <div className="text-[11px] text-[var(--text-muted)] mt-1">
-                          prev: {isBroken && i === 2 ? 'TAMPER' : `${block.prev}…`}
-                        </div>
-                        <div className="text-[11px] font-semibold mt-0.5">
-                          hash: {block.hash}…
+                          {isBroken && i === 2 ? 'Record altered here' : block.when}
                         </div>
                       </div>
 
@@ -700,18 +808,33 @@ export function AuthScreen({ onAuthenticated, theme, onToggleTheme }: AuthScreen
                   );
                 })}
               </div>
+
+              <details className="mt-3 pt-3 border-t border-[var(--border-subtle)] text-xs">
+                <summary className="cursor-pointer font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]">
+                  Show technical details
+                </summary>
+                <div className="mt-2 grid sm:grid-cols-5 gap-2 font-mono text-[11px] text-[var(--text-muted)]">
+                  {CHAIN_DEMO.map((b) => (
+                    <div key={b.seq} className="p-2 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-subtle)]">
+                      <div>#{b.seq}</div>
+                      <div>prev: {b.prev}…</div>
+                      <div>hash: {b.entry}…</div>
+                    </div>
+                  ))}
+                </div>
+              </details>
             </div>
           </motion.div>
         </section>
 
-        {/* MOCK DASHBOARD BROWSER-FRAME PREVIEW */}
+        {/* MOCK DASHBOARD BROWSER PREVIEW */}
         <section id="preview" className="max-w-7xl mx-auto px-4 sm:px-6 py-12 sm:py-16 space-y-6">
           <div className="text-center max-w-2xl mx-auto space-y-2">
-            <span className="font-mono text-xs font-semibold uppercase tracking-wider text-cyan-700 dark:text-cyan-300">
-              Inside The Vault
+            <span className="text-xs font-semibold uppercase tracking-wider text-cyan-700 dark:text-cyan-300">
+              Inside Your Vault
             </span>
             <h2 className="text-2xl sm:text-4xl font-bold tracking-tight">
-              Built for speed, clarity, and instant control
+              Clear labels, one-click control
             </h2>
           </div>
 
@@ -721,64 +844,48 @@ export function AuthScreen({ onAuthenticated, theme, onToggleTheme }: AuthScreen
             viewport={{ once: true, amount: 0.15 }}
             className="rounded-3xl vault-glass overflow-hidden border border-[var(--border-strong)] shadow-2xl"
           >
-            {/* Browser Chrome */}
             <div className="px-4 py-3 border-b border-[var(--border-subtle)] bg-[var(--surface-2)] flex items-center justify-between gap-3">
               <div className="flex items-center gap-1.5" aria-hidden="true">
                 <span className="w-3 h-3 rounded-full bg-rose-400/80" />
                 <span className="w-3 h-3 rounded-full bg-amber-400/80" />
                 <span className="w-3 h-3 rounded-full bg-emerald-400/80" />
               </div>
-              <div className="px-3 py-1 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-subtle)] font-mono text-[11px] text-[var(--text-muted)] truncate">
-                https://trustvault.local/owned
+              <div className="px-3 py-1 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[11px] text-[var(--text-muted)] truncate">
+                TrustVault — My Files
               </div>
-              <span className="font-mono text-[11px] text-emerald-700 dark:text-emerald-300 hidden sm:inline">
-                HTTPS • SameSite=Lax
+              <span className="text-[11px] text-emerald-700 dark:text-emerald-300 hidden sm:inline">
+                Private connection
               </span>
             </div>
 
-            {/* Mock UI Body */}
             <div className="p-4 sm:p-6 grid md:grid-cols-12 gap-4 bg-[#080a1a]/95 text-slate-100">
               <div className="hidden md:flex md:col-span-3 flex-col gap-2 p-3 rounded-2xl bg-[#0e1130] border border-indigo-400/15">
                 <div className="px-3 py-2 rounded-xl bg-indigo-500/20 border border-indigo-400/35 text-xs font-semibold text-white">
-                  My Documents
+                  My Files
                 </div>
                 <div className="px-3 py-2 rounded-xl text-xs text-slate-400">Shared With Me</div>
-                <div className="px-3 py-2 rounded-xl text-xs text-slate-400">Audit Trail</div>
+                <div className="px-3 py-2 rounded-xl text-xs text-slate-400">Who Can See My Files</div>
+                <div className="px-3 py-2 rounded-xl text-xs text-slate-400">Activity History</div>
               </div>
               <div className="md:col-span-9 space-y-3">
-                <div className="grid grid-cols-3 gap-2.5">
-                  <div className="p-3 rounded-xl bg-[#0e1130] border border-indigo-400/15">
-                    <div className="text-[11px] text-slate-400">Owned</div>
-                    <div className="text-lg font-bold text-indigo-300">12</div>
-                  </div>
-                  <div className="p-3 rounded-xl bg-[#0e1130] border border-indigo-400/15">
-                    <div className="text-[11px] text-slate-400">Active Grants</div>
-                    <div className="text-lg font-bold text-cyan-300">4</div>
-                  </div>
-                  <div className="p-3 rounded-xl bg-[#0e1130] border border-indigo-400/15">
-                    <div className="text-[11px] text-slate-400">Chain Status</div>
-                    <div className="text-lg font-bold text-emerald-300">Intact</div>
-                  </div>
-                </div>
-
                 {[
-                  { name: 'Series-B-Cap-Table.pdf', type: 'PDF', badge: 'VIEW ONLY', badgeCls: 'bg-cyan-500/15 text-cyan-200 border-cyan-400/35' },
-                  { name: 'Q4-Security-Audit.docx', type: 'DOCX', badge: 'DOWNLOAD', badgeCls: 'bg-emerald-500/15 text-emerald-200 border-emerald-400/35' },
-                  { name: 'Board-Strategy-2027.txt', type: 'TXT', badge: 'PRIVATE', badgeCls: 'bg-slate-500/20 text-slate-300 border-slate-400/30' },
+                  { name: 'Series-B-Cap-Table.pdf', type: 'PDF', badge: COPY.permissions.view, badgeCls: 'bg-cyan-500/15 text-cyan-200 border-cyan-400/35' },
+                  { name: 'Q4-Security-Review.docx', type: 'DOCX', badge: COPY.permissions.download, badgeCls: 'bg-emerald-500/15 text-emerald-200 border-emerald-400/35' },
+                  { name: 'Board-Strategy-2027.txt', type: 'TXT', badge: COPY.permissions.private, badgeCls: 'bg-slate-500/20 text-slate-300 border-slate-400/30' },
                 ].map((row) => (
                   <div
                     key={row.name}
                     className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl bg-[#0e1130] border border-indigo-400/15"
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
-                      <span className="font-mono text-[10px] font-bold px-2 py-1 rounded-lg bg-indigo-500/20 text-indigo-200">
+                      <span className="text-[10px] font-bold px-2 py-1 rounded-lg bg-indigo-500/20 text-indigo-200">
                         {row.type}
                       </span>
                       <FileText className="w-4 h-4 text-cyan-300 shrink-0" />
                       <span className="text-xs font-medium truncate">{row.name}</span>
                     </div>
                     <div className="flex items-center gap-2">
-                      <span className={`font-mono text-[10px] font-semibold px-2 py-0.5 rounded-full border ${row.badgeCls}`}>
+                      <span className={`text-[10px] font-semibold px-2.5 py-0.5 rounded-full border ${row.badgeCls}`}>
                         {row.badge}
                       </span>
                       <span className="px-2.5 py-1 rounded-lg bg-white/10 text-[11px] font-medium">Open</span>
@@ -790,7 +897,58 @@ export function AuthScreen({ onAuthenticated, theme, onToggleTheme }: AuthScreen
           </motion.div>
         </section>
 
-        {/* FINAL CTA BAND */}
+        {/* FAQ ACCORDION */}
+        <section id="faq" className="max-w-4xl mx-auto px-4 sm:px-6 py-12 sm:py-16 space-y-6">
+          <h2 className="text-2xl sm:text-3xl font-bold tracking-tight text-center">
+            {COPY.landing.faqHeading}
+          </h2>
+          <div className="space-y-3">
+            {COPY.landing.faqs.map((faq, idx) => {
+              const isOpen = openFaqIdx === idx;
+              return (
+                <div key={faq.q} className="rounded-2xl vault-glass overflow-hidden">
+                  <button
+                    type="button"
+                    aria-expanded={isOpen}
+                    onClick={() => setOpenFaqIdx(isOpen ? null : idx)}
+                    className="w-full min-h-12 px-5 py-4 flex items-center justify-between gap-3 text-left text-sm sm:text-base font-semibold cursor-pointer hover:bg-[var(--surface-2)]/50 transition"
+                  >
+                    <span>{faq.q}</span>
+                    <ChevronDown
+                      className={`w-4 h-4 shrink-0 transition-transform ${isOpen ? 'rotate-180' : ''}`}
+                    />
+                  </button>
+                  {isOpen && (
+                    <div className="px-5 pb-4 text-xs sm:text-sm text-[var(--text-secondary)] leading-relaxed">
+                      {faq.a}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Collapsed Technical Reviewers Section */}
+          <details className="rounded-2xl vault-glass border border-[var(--border-strong)] p-4 sm:p-5">
+            <summary className="min-h-11 flex items-center justify-between gap-2 cursor-pointer text-sm font-semibold text-[var(--text-primary)] list-none">
+              <span className="inline-flex items-center gap-2">
+                <ShieldCheck className="w-4 h-4 text-indigo-600 dark:text-cyan-300" />
+                {COPY.technicalReviewers.heading}
+              </span>
+              <span className="text-xs text-[var(--text-muted)]">Click to expand</span>
+            </summary>
+            <div className="pt-3 mt-3 border-t border-[var(--border-subtle)] space-y-2">
+              <p className="text-xs text-[var(--text-muted)]">{COPY.technicalReviewers.summary}</p>
+              <ul className="list-disc pl-5 space-y-1.5 text-xs text-[var(--text-secondary)]">
+                {COPY.technicalReviewers.bullets.map((b) => (
+                  <li key={b}>{b}</li>
+                ))}
+              </ul>
+            </div>
+          </details>
+        </section>
+
+        {/* FINAL CTA */}
         <section className="max-w-7xl mx-auto px-4 sm:px-6 py-12 sm:py-16">
           <div className="relative rounded-3xl vault-glass p-7 sm:p-12 overflow-hidden text-center space-y-5 border border-[var(--border-strong)]">
             <div
@@ -798,11 +956,10 @@ export function AuthScreen({ onAuthenticated, theme, onToggleTheme }: AuthScreen
               className="pointer-events-none absolute -top-24 left-1/2 -translate-x-1/2 w-96 h-48 rounded-full bg-indigo-500/25 blur-[90px]"
             />
             <h2 className="relative text-2xl sm:text-4xl font-bold tracking-tight">
-              Ready to share without losing control?
+              {COPY.landing.finalCtaTitle}
             </h2>
             <p className="relative text-sm sm:text-base text-[var(--text-secondary)] max-w-xl mx-auto">
-              Create your private vault in seconds. Enforce VIEW or DOWNLOAD per person and revoke
-              any link instantaneously.
+              {COPY.landing.finalCtaDesc}
             </p>
             <div className="relative flex flex-wrap items-center justify-center gap-3 pt-2">
               <div className="p-[2px] rounded-2xl cta-gradient-border">
@@ -812,7 +969,7 @@ export function AuthScreen({ onAuthenticated, theme, onToggleTheme }: AuthScreen
                   className="min-h-12 inline-flex items-center gap-2 px-6 py-3 rounded-[14px] bg-[#090b1e] text-white text-sm font-semibold cursor-pointer tv-btn-sheen"
                 >
                   <Play className="w-4 h-4 text-cyan-300" />
-                  Get started free
+                  {COPY.nav.getStarted}
                 </button>
               </div>
               <button
@@ -821,53 +978,53 @@ export function AuthScreen({ onAuthenticated, theme, onToggleTheme }: AuthScreen
                 className="min-h-12 inline-flex items-center gap-2 px-6 py-3 rounded-2xl border border-[var(--border-strong)] bg-[var(--surface-1)] hover:bg-[var(--surface-2)] text-sm font-semibold cursor-pointer"
               >
                 <LogIn className="w-4 h-4" />
-                Sign in to existing vault
+                Sign in to your account
               </button>
             </div>
           </div>
         </section>
       </main>
 
-      {/* POLISHED FOOTER */}
+      {/* FRIENDLY FOOTER */}
       <footer className="relative z-10 border-t border-[var(--border-subtle)] bg-[var(--surface-1)] backdrop-blur-md">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 py-8 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-[var(--text-muted)]">
           <div className="flex items-center gap-2.5">
             <ShieldCheck className="w-4 h-4 text-indigo-600 dark:text-cyan-400" />
-            <span className="font-semibold text-[var(--text-primary)]">TrustVault</span>
-            <span>— Enforced Server-Side Confidentiality</span>
+            <span className="font-semibold text-[var(--text-primary)]">{COPY.brand.name}</span>
+            <span>— {COPY.brand.footerTagline}</span>
           </div>
           <div className="flex flex-wrap items-center justify-center gap-4">
-            <a href="#guarantees" className="hover:text-[var(--text-primary)] py-2">Guarantees</a>
-            <a href="#how-it-works" className="hover:text-[var(--text-primary)] py-2">Workflow</a>
-            <a href="#audit-chain" className="hover:text-[var(--text-primary)] py-2">Audit Ledger</a>
+            <a href="#promises" className="hover:text-[var(--text-primary)] py-2">5 promises</a>
+            <a href="#how-it-works" className="hover:text-[var(--text-primary)] py-2">How it works</a>
+            <a href="#faq" className="hover:text-[var(--text-primary)] py-2">Questions</a>
             <button
               type="button"
               onClick={() => openAuth('login')}
               className="hover:text-[var(--text-primary)] py-2 cursor-pointer"
             >
-              Sign in
+              {COPY.nav.signIn}
             </button>
           </div>
         </div>
       </footer>
 
-      {/* MOBILE ANIMATED NAVIGATION SHEET */}
+      {/* MOBILE NAVIGATION SHEET */}
       <AnimatePresence>
         {mobileMenuOpen && (
           <FocusDialog
-            onClose={() => setMobileMenuOpen(false)}
+            onClose={closeMobileMenu}
             labelledBy="mobile-nav-title"
             maxWidthClass="max-w-md"
           >
             <div className="p-5 space-y-4">
               <div className="flex items-center justify-between">
                 <h2 id="mobile-nav-title" className="text-base font-semibold">
-                  TrustVault Navigation
+                  {COPY.brand.name} Menu
                 </h2>
                 <button
                   type="button"
-                  onClick={() => setMobileMenuOpen(false)}
-                  aria-label="Close navigation menu"
+                  onClick={closeMobileMenu}
+                  aria-label="Close menu"
                   className="min-h-11 min-w-11 inline-flex items-center justify-center rounded-xl hover:bg-[var(--surface-2)] cursor-pointer"
                 >
                   <X className="w-4 h-4" />
@@ -878,7 +1035,7 @@ export function AuthScreen({ onAuthenticated, theme, onToggleTheme }: AuthScreen
                   <a
                     key={item.href}
                     href={item.href}
-                    onClick={() => setMobileMenuOpen(false)}
+                    onClick={closeMobileMenu}
                     className="min-h-11 px-4 rounded-xl flex items-center text-sm font-medium bg-[var(--surface-2)] hover:bg-[var(--bg-elevated)]"
                   >
                     {item.label}
@@ -891,14 +1048,14 @@ export function AuthScreen({ onAuthenticated, theme, onToggleTheme }: AuthScreen
                   onClick={() => openAuth('login')}
                   className="min-h-11 rounded-xl border border-[var(--border-strong)] text-sm font-medium cursor-pointer"
                 >
-                  Sign in
+                  {COPY.nav.signIn}
                 </button>
                 <button
                   type="button"
                   onClick={() => openAuth('signup')}
                   className="min-h-11 rounded-xl bg-gradient-to-r from-indigo-600 to-cyan-600 text-white text-sm font-medium cursor-pointer"
                 >
-                  Get started
+                  {COPY.nav.getStarted}
                 </button>
               </div>
             </div>
@@ -906,11 +1063,11 @@ export function AuthScreen({ onAuthenticated, theme, onToggleTheme }: AuthScreen
         )}
       </AnimatePresence>
 
-      {/* GLASS-MORPHISM SIGN IN / SIGN UP MODAL */}
+      {/* SIGN IN / CREATE ACCOUNT MODAL */}
       <AnimatePresence>
         {authModalOpen && (
           <FocusDialog
-            onClose={() => setAuthModalOpen(false)}
+            onClose={closeAuthModal}
             labelledBy="auth-dialog-title"
             maxWidthClass="max-w-md"
           >
@@ -922,17 +1079,17 @@ export function AuthScreen({ onAuthenticated, theme, onToggleTheme }: AuthScreen
                   </div>
                   <div className="min-w-0">
                     <h2 id="auth-dialog-title" className="text-base font-semibold truncate">
-                      {mode === 'login' ? 'Sign in to TrustVault' : 'Create your private vault'}
+                      {mode === 'login' ? 'Sign in to TrustVault' : 'Create your private account'}
                     </h2>
                     <p className="text-xs text-[var(--text-muted)] truncate">
-                      HttpOnly cookies • Server-enforced sessions
+                      {COPY.brand.tagline}
                     </p>
                   </div>
                 </div>
                 <button
                   type="button"
-                  onClick={() => setAuthModalOpen(false)}
-                  aria-label="Close authentication modal"
+                  onClick={closeAuthModal}
+                  aria-label="Close sign in window"
                   className="min-h-11 min-w-11 inline-flex items-center justify-center rounded-xl text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-2)] cursor-pointer"
                 >
                   <X className="w-4 h-4" />
@@ -941,7 +1098,7 @@ export function AuthScreen({ onAuthenticated, theme, onToggleTheme }: AuthScreen
 
               <div
                 role="tablist"
-                aria-label="Authentication mode"
+                aria-label="Account sign in or create account"
                 className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-[var(--surface-2)] border border-[var(--border-subtle)]"
               >
                 {(['login', 'signup'] as const).map((tabKey) => {
@@ -994,7 +1151,7 @@ export function AuthScreen({ onAuthenticated, theme, onToggleTheme }: AuthScreen
                       className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5"
                       htmlFor="auth-name"
                     >
-                      Full Name
+                      Your Name
                     </label>
                     <input
                       id="auth-name"
@@ -1013,7 +1170,7 @@ export function AuthScreen({ onAuthenticated, theme, onToggleTheme }: AuthScreen
                     className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5"
                     htmlFor="auth-email"
                   >
-                    Work Email
+                    Email Address
                   </label>
                   <input
                     id="auth-email"
@@ -1028,7 +1185,7 @@ export function AuthScreen({ onAuthenticated, theme, onToggleTheme }: AuthScreen
                   />
                   {emailInvalid && (
                     <p className="text-xs text-rose-600 dark:text-rose-400 mt-1">
-                      Enter a valid email address.
+                      Please enter a valid email address.
                     </p>
                   )}
                 </div>
@@ -1050,7 +1207,7 @@ export function AuthScreen({ onAuthenticated, theme, onToggleTheme }: AuthScreen
                       aria-invalid={passwordTooShort}
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
-                      placeholder={mode === 'signup' ? 'Minimum 8 characters' : '••••••••'}
+                      placeholder={mode === 'signup' ? 'At least 8 characters' : '••••••••'}
                       className="w-full min-h-11 pl-3.5 pr-12 py-2.5 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-strong)] text-sm text-[var(--text-primary)] placeholder-[var(--text-muted)]"
                     />
                     <button
@@ -1076,7 +1233,7 @@ export function AuthScreen({ onAuthenticated, theme, onToggleTheme }: AuthScreen
                         ))}
                       </div>
                       <p className="text-xs text-[var(--text-muted)]">
-                        Strength:{' '}
+                        Password strength:{' '}
                         <span className="font-medium text-[var(--text-secondary)]">
                           {strength.label}
                         </span>
@@ -1110,10 +1267,10 @@ export function AuthScreen({ onAuthenticated, theme, onToggleTheme }: AuthScreen
                   >
                     <Lock className="w-4 h-4 text-cyan-400" />
                     {submitting
-                      ? 'Verifying credentials...'
+                      ? 'Checking...'
                       : mode === 'login'
-                        ? 'Unlock TrustVault'
-                        : 'Create Protected Account'}
+                        ? 'Sign In'
+                        : 'Create Account'}
                   </motion.button>
                 </div>
               </form>

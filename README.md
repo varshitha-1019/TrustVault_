@@ -31,13 +31,21 @@ npm run test:pg      # Full parity suite on PostgreSQL (auto-starts embedded-pos
 npm run build        # Production client + server build
 ```
 
+## Key Features
+- **Plain-Language Interface & Interactive Help:** Everyday wording (`Can view only`, `Can view and download`, `Remove access`), `?` glossary tooltips, a dedicated **Help & Glossary** page (`/help`) with a collapsed **For technical reviewers** section, and a 5-step **Guided Tour**.
+- **Optional Share Expiry (`Access ends on...`):** Owners can set automatic end dates (`Never`, `1 day`, `7 days`, `30 days`, or custom date/time) and adjust them anytime; expired shares immediately return uniform `404` and record `access_denied`.
+- **Who Can See My Files (`/people`):** Per-person view of everyone who can access your files with one-click **Remove all access**.
+- **Friendly Activity Feed & Report Export:** Plain-sentence recent activity feed on the dashboard plus tamper-evident activity timeline (`/audit`, `/admin/audit`) with CSV export.
+
 ## UI & Security Previews
 
-![TrustVault Landing & Five Guarantees](./docs/screenshots/landing-dark-1440.png)
+![TrustVault Landing & Promises](./docs/screenshots/landing-dark-1440.png)
 
 ![TrustVault Vault Dashboard](./docs/screenshots/dashboard-dark-1440.png)
 
-![TrustVault Hash-Chained Audit Trail](./docs/screenshots/audit-dark-1440.png)
+![TrustVault Who Can See My Files](./docs/screenshots/people-dark-1440.png)
+
+![TrustVault Activity History](./docs/screenshots/audit-dark-1440.png)
 
 ## Demo Accounts (after `npm run seed`)
 

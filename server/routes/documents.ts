@@ -92,6 +92,7 @@ export function createDocumentsRouter(db: DbAdapter, config: AppConfig): Router 
   router.get('/owned', async (req, res, next) => {
     try {
       const user = req.user!;
+      const nowIso = new Date().toISOString();
       const rows = await db.all<OwnedDocumentSummary>(
         `SELECT
            d.id,
@@ -104,12 +105,14 @@ export function createDocumentsRouter(db: DbAdapter, config: AppConfig): Router 
            (
              SELECT COUNT(*)
              FROM document_shares s
-             WHERE s.document_id = d.id AND s.revoked_at IS NULL
+             WHERE s.document_id = d.id
+               AND s.revoked_at IS NULL
+               AND (s.expires_at IS NULL OR s.expires_at > ?)
            ) AS active_shares_count
          FROM documents d
          WHERE d.owner_id = ? AND d.deleted_at IS NULL
          ORDER BY d.created_at DESC`,
-        [user.id]
+        [nowIso, user.id]
       );
 
       res.json({
@@ -127,6 +130,7 @@ export function createDocumentsRouter(db: DbAdapter, config: AppConfig): Router 
   router.get('/shared', async (req, res, next) => {
     try {
       const user = req.user!;
+      const nowIso = new Date().toISOString();
       const rows = await db.all<SharedDocumentSummary>(
         `SELECT
            d.id AS document_id,
@@ -142,15 +146,17 @@ export function createDocumentsRouter(db: DbAdapter, config: AppConfig): Router 
            s.id AS share_id,
            s.permission,
            s.share_token,
-           s.updated_at AS shared_at
+           s.updated_at AS shared_at,
+           s.expires_at
          FROM document_shares s
          JOIN documents d ON d.id = s.document_id
          JOIN users u ON u.id = d.owner_id
          WHERE s.grantee_user_id = ?
            AND s.revoked_at IS NULL
+           AND (s.expires_at IS NULL OR s.expires_at > ?)
            AND d.deleted_at IS NULL
          ORDER BY s.updated_at DESC`,
-        [user.id]
+        [user.id, nowIso]
       );
 
       res.json({

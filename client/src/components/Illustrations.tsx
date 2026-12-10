@@ -79,3 +79,38 @@ export function NotFoundIllustration() {
     </svg>
   );
 }
+
+export function StepUploadIllustration() {
+  return (
+    <svg viewBox="0 0 120 76" fill="none" className="w-24 h-16" aria-hidden="true">
+      <rect x="18" y="16" width="54" height="48" rx="10" className="fill-indigo-500/15 stroke-indigo-400" strokeWidth="2" />
+      <path d="M45 50V28M45 28L37 36M45 28L53 36" className="stroke-cyan-400" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
+      <rect x="76" y="24" width="28" height="34" rx="7" className="fill-[var(--bg-elevated)] stroke-violet-400/70" strokeWidth="1.8" />
+      <circle cx="90" cy="41" r="6" className="fill-emerald-500/25 stroke-emerald-400" strokeWidth="1.8" />
+    </svg>
+  );
+}
+
+export function StepChooseIllustration() {
+  return (
+    <svg viewBox="0 0 120 76" fill="none" className="w-24 h-16" aria-hidden="true">
+      <circle cx="34" cy="38" r="16" className="fill-cyan-500/15 stroke-cyan-400" strokeWidth="2" />
+      <circle cx="34" cy="34" r="5" className="stroke-cyan-300" strokeWidth="1.8" />
+      <path d="M24 47C26 43 30 41 34 41C38 41 42 43 44 47" className="stroke-cyan-300" strokeWidth="1.8" strokeLinecap="round" />
+      <rect x="60" y="20" width="44" height="14" rx="7" className="fill-cyan-500/20 stroke-cyan-400" strokeWidth="1.5" />
+      <rect x="60" y="42" width="44" height="14" rx="7" className="fill-emerald-500/20 stroke-emerald-400" strokeWidth="1.5" />
+    </svg>
+  );
+}
+
+export function StepTakeBackIllustration() {
+  return (
+    <svg viewBox="0 0 120 76" fill="none" className="w-24 h-16" aria-hidden="true">
+      <rect x="16" y="26" width="32" height="22" rx="11" className="fill-rose-500/15 stroke-rose-400" strokeWidth="2" />
+      <rect x="72" y="26" width="32" height="22" rx="11" className="fill-emerald-500/15 stroke-emerald-400" strokeWidth="2" />
+      <path d="M54 31L66 43M66 31L54 43" className="stroke-rose-400" strokeWidth="2.4" strokeLinecap="round" />
+      <circle cx="92" cy="18" r="8" className="fill-emerald-500/20 stroke-emerald-400" strokeWidth="1.6" />
+      <path d="M89 18L91 20L95 16" className="stroke-emerald-400" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}

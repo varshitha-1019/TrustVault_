@@ -612,4 +612,108 @@ describe(`TrustVault Security Guarantees & Hardening [${IS_PG_SUITE ? 'postgres'
       .send({ email: 'nobody@trustvault.com', password: 'wrongpassword' });
     expect(badProxyRes.status).toBe(403);
   });
+
+  it('enforces live share expiry across view/download/token, allows owner extension, blocks sharee escalation, and preserves audit chain', async () => {
+    const alice = await signupUser('alice@company.com', 'Alice');
+    const bob = await signupUser('bob@company.com', 'Bob');
+    const carol = await signupUser('carol@company.com', 'Carol');
+
+    const docNever = await uploadDoc(alice.agent, 'never-expires.txt', 'Always valid');
+    const docTimed = await uploadDoc(alice.agent, 'timed-brief.txt', 'Time-limited brief');
+
+    // Never-expiring share works as before
+    const neverRes = await alice.agent
+      .post(`/api/documents/${docNever.id}/shares`)
+      .set(CSRF)
+      .send({ email: 'bob@company.com', permission: 'view' });
+    expect(neverRes.status).toBe(201);
+    expect(neverRes.body.share.expires_at).toBeNull();
+    expect((await bob.agent.get(`/api/documents/${docNever.id}/view`)).status).toBe(200);
+
+    // Not-yet-expired share works on view & token, enforces view-only 403 on download
+    const futureIso = new Date(Date.now() + 60 * 60 * 1000).toISOString();
+    const futureRes = await alice.agent
+      .post(`/api/documents/${docTimed.id}/shares`)
+      .set(CSRF)
+      .send({ email: 'bob@company.com', permission: 'view', expiresAt: futureIso });
+    expect(futureRes.status).toBe(201);
+    expect(futureRes.body.share.expires_at).toBe(futureIso);
+    const timedToken = futureRes.body.share.share_token as string;
+
+    expect((await bob.agent.get(`/api/documents/${docTimed.id}/view`)).status).toBe(200);
+    expect((await bob.agent.get(`/api/shares/token/${timedToken}/view`)).status).toBe(200);
+    expect((await bob.agent.get(`/api/documents/${docTimed.id}/download`)).status).toBe(403);
+
+    // Sharee cannot extend or modify expiry
+    const bobExtendRes = await bob.agent
+      .post(`/api/documents/${docTimed.id}/shares`)
+      .set(CSRF)
+      .send({
+        email: 'bob@company.com',
+        permission: 'download',
+        expiresAt: new Date(Date.now() + 24 * 3600 * 1000).toISOString(),
+      });
+    expect(bobExtendRes.status).toBe(404);
+
+    // Expired share gets uniform 404 on direct ID, view, download, and share token
+    const pastIso = new Date(Date.now() - 10_000).toISOString();
+    const expireUpdateRes = await alice.agent
+      .post(`/api/documents/${docTimed.id}/shares`)
+      .set(CSRF)
+      .send({ email: 'bob@company.com', permission: 'download', expiresAt: pastIso });
+    expect(expireUpdateRes.status).toBe(200);
+
+    const expectedNotFound = (await carol.agent.get(`/api/documents/${docTimed.id}`)).body;
+    for (const res of [
+      await bob.agent.get(`/api/documents/${docTimed.id}`),
+      await bob.agent.get(`/api/documents/${docTimed.id}/view`),
+      await bob.agent.get(`/api/documents/${docTimed.id}/download`),
+      await bob.agent.get(`/api/shares/token/${timedToken}`),
+      await bob.agent.get(`/api/shares/token/${timedToken}/view`),
+      await bob.agent.get(`/api/shares/token/${timedToken}/download`),
+    ]) {
+      expect(res.status).toBe(404);
+      expect(res.body).toEqual(expectedNotFound);
+    }
+
+    // Expired share is hidden from Bob's shared list and Alice's active_shares_count
+    const bobSharedIds = (await bob.agent.get('/api/documents/shared')).body.documents.map(
+      (d: { document_id: string }) => d.document_id
+    );
+    expect(bobSharedIds).toEqual([docNever.id]);
+
+    const aliceOwnedTimed = (await alice.agent.get('/api/documents/owned')).body.documents.find(
+      (d: { id: string }) => d.id === docTimed.id
+    );
+    expect(aliceOwnedTimed.active_shares_count).toBe(0);
+
+    // Owner extends expiry -> access immediately works again
+    const extendedIso = new Date(Date.now() + 7200 * 1000).toISOString();
+    const extendRes = await alice.agent
+      .post(`/api/documents/${docTimed.id}/shares`)
+      .set(CSRF)
+      .send({ email: 'bob@company.com', permission: 'download', expiresAt: extendedIso });
+    expect(extendRes.status).toBe(200);
+    expect(extendRes.body.share.expires_at).toBe(extendedIso);
+    expect((await bob.agent.get(`/api/documents/${docTimed.id}/view`)).status).toBe(200);
+    expect((await bob.agent.get(`/api/documents/${docTimed.id}/download`)).status).toBe(200);
+    expect((await bob.agent.get(`/api/shares/token/${timedToken}/download`)).status).toBe(200);
+
+    // Audit trail includes expiresAt metadata and access_denied entries, and hash chain stays intact
+    const auditRes = await alice.agent.get(`/api/documents/${docTimed.id}/audit`);
+    expect(auditRes.status).toBe(200);
+    expect(auditRes.body.verification.valid).toBe(true);
+    const shareEvents = auditRes.body.logs.filter(
+      (l: { action: string }) => l.action === 'share' || l.action === 'share_updated'
+    );
+    expect(shareEvents.some((e: { metadata_json: string }) => e.metadata_json.includes(extendedIso))).toBe(true);
+    const deniedCount = auditRes.body.logs.filter(
+      (l: { action: string; actor_email: string }) =>
+        l.action === 'access_denied' && l.actor_email === 'bob@company.com'
+    ).length;
+    expect(deniedCount).toBe(8);
+
+    const verification = await verifyAuditChain(db);
+    expect(verification.valid).toBe(true);
+  });
 });

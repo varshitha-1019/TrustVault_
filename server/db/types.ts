@@ -59,6 +59,7 @@ export interface ShareRow {
   granted_by: string;
   created_at: string;
   updated_at: string;
+  expires_at: string | null;
   revoked_at: string | null;
 }
 
@@ -82,6 +83,7 @@ export interface SharedDocumentSummary {
   permission: SharePermission;
   share_token: string;
   shared_at: string;
+  expires_at: string | null;
 }
 
 export interface OwnedDocumentSummary {

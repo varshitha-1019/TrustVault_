@@ -75,6 +75,7 @@ export class SqliteAdapter implements DbAdapter {
         granted_by TEXT NOT NULL REFERENCES users(id),
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL,
+        expires_at TEXT,
         revoked_at TEXT
       );
       CREATE INDEX IF NOT EXISTS idx_shares_doc_grantee ON document_shares(document_id, grantee_user_id);
@@ -114,6 +115,11 @@ export class SqliteAdapter implements DbAdapter {
         SELECT RAISE(ABORT, 'audit_logs is append-only and cannot be deleted');
       END;
     `);
+
+    const shareColumns = await this.all<{ name: string }>('PRAGMA table_info(document_shares)');
+    if (!shareColumns.some((col) => col.name === 'expires_at')) {
+      this.db.exec('ALTER TABLE document_shares ADD COLUMN expires_at TEXT');
+    }
   }
 
   async get<T = Record<string, unknown>>(sql: string, params: unknown[] = []): Promise<T | undefined> {

@@ -35,6 +35,7 @@ export interface SharedDocument {
   permission: SharePermission;
   share_token: string;
   shared_at: string;
+  expires_at: string | null;
 }
 
 export interface DocumentDetail {
@@ -60,6 +61,7 @@ export interface DocumentShare {
   share_token: string;
   created_at: string;
   updated_at: string;
+  expires_at: string | null;
 }
 
 export interface AuditLogEntry {

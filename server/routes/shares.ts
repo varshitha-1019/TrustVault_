@@ -17,6 +17,7 @@ const grantShareSchema = z
   .object({
     email: z.string().trim().email().max(254),
     permission: z.enum(['view', 'download']),
+    expiresAt: z.string().datetime({ offset: true }).nullable().optional(),
   })
   .strict();
 
@@ -91,6 +92,10 @@ export function createDocumentSharesRouter(db: DbAdapter): Router {
 
       const targetEmail = parsed.data.email.toLowerCase();
       const permission = parsed.data.permission;
+      const hasExpiresAt = parsed.data.expiresAt !== undefined;
+      const normalizedExpiresAt = parsed.data.expiresAt
+        ? new Date(parsed.data.expiresAt).toISOString()
+        : null;
 
       const grantee = await db.get<UserRow>('SELECT * FROM users WHERE email = ?', [targetEmail]);
       if (!grantee) {
@@ -113,9 +118,10 @@ export function createDocumentSharesRouter(db: DbAdapter): Router {
         );
 
         if (existing) {
+          const nextExpiresAt = hasExpiresAt ? normalizedExpiresAt : existing.expires_at;
           await tx.run(
-            'UPDATE document_shares SET permission = ?, updated_at = ? WHERE id = ?',
-            [permission, nowIso, existing.id]
+            'UPDATE document_shares SET permission = ?, expires_at = ?, updated_at = ? WHERE id = ?',
+            [permission, nextExpiresAt, nowIso, existing.id]
           );
 
           await appendAuditEvent(tx, {
@@ -130,6 +136,8 @@ export function createDocumentSharesRouter(db: DbAdapter): Router {
             metadata: {
               ...getRequestContext(req),
               previousPermission: existing.permission,
+              previousExpiresAt: existing.expires_at,
+              expiresAt: nextExpiresAt,
               shareId: existing.id,
             },
           });
@@ -145,13 +153,24 @@ export function createDocumentSharesRouter(db: DbAdapter): Router {
 
         const shareId = crypto.randomUUID();
         const shareToken = generateOpaqueToken(24);
+        const nextExpiresAt = hasExpiresAt ? normalizedExpiresAt : null;
 
         await tx.run(
           `INSERT INTO document_shares (
             id, document_id, grantee_user_id, permission, share_token,
-            granted_by, created_at, updated_at, revoked_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
-          [shareId, docId, grantee.id, permission, shareToken, user.id, nowIso, nowIso]
+            granted_by, created_at, updated_at, expires_at, revoked_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
+          [
+            shareId,
+            docId,
+            grantee.id,
+            permission,
+            shareToken,
+            user.id,
+            nowIso,
+            nowIso,
+            nextExpiresAt,
+          ]
         );
 
         await appendAuditEvent(tx, {
@@ -165,6 +184,7 @@ export function createDocumentSharesRouter(db: DbAdapter): Router {
           permission,
           metadata: {
             ...getRequestContext(req),
+            expiresAt: nextExpiresAt,
             shareId,
           },
         });

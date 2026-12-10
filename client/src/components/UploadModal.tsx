@@ -3,6 +3,7 @@ import { motion, useReducedMotion } from 'framer-motion';
 import { CheckCircle2, FileLock2, Sparkles, Trash2, Upload, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { api, ApiError } from '../api';
+import { COPY, toPlainErrorMessage } from '../copy';
 import type { OwnedDocument } from '../types';
 import { formatBytes, getFileTypeVisual } from '../uiUtils';
 import { FocusDialog } from './FocusDialog';
@@ -63,11 +64,11 @@ export function UploadModal({
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     if (!file) {
-      setError('Please select a file to upload.');
+      setError('Please pick a file to upload.');
       return;
     }
     if (file.size > 10 * 1024 * 1024) {
-      const msg = 'File exceeds the 10 MB maximum upload limit.';
+      const msg = 'That file is larger than the 10 MB upload limit.';
       setError(msg);
       toast.error(msg);
       return;
@@ -91,7 +92,7 @@ export function UploadModal({
     try {
       await api.uploadDocument(file, title, (pct) => setProgress(pct));
       setUploadedDone(true);
-      toast.success(`"${title.trim() || file.name}" stored privately in your vault`);
+      toast.success(`"${title.trim() || file.name}" saved privately in your vault`);
       onSuccess();
       if (reducedMotion) {
         onClose();
@@ -100,7 +101,10 @@ export function UploadModal({
       }
     } catch (err) {
       onRollback(tempId);
-      const msg = err instanceof ApiError ? err.message : 'Upload failed';
+      const msg =
+        err instanceof ApiError
+          ? toPlainErrorMessage(err.message, err.status)
+          : COPY.errors.generic;
       setError(msg);
       toast.error(msg);
       setProgress(0);
@@ -118,15 +122,15 @@ export function UploadModal({
           </div>
           <div>
             <h2 id="upload-dialog-title" className="text-base font-semibold">
-              Upload Confidential File
+              Upload a Private File
             </h2>
-            <p className="text-xs text-[var(--text-muted)]">Private by default • Max 10 MB</p>
+            <p className="text-xs text-[var(--text-muted)]">Only you can see it • Up to 10 MB</p>
           </div>
         </div>
         <button
           type="button"
           onClick={onClose}
-          aria-label="Close upload dialog"
+          aria-label="Close upload window"
           className="min-h-11 min-w-11 inline-flex items-center justify-center rounded-xl text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-2)] cursor-pointer"
         >
           <X className="w-4 h-4" />
@@ -136,7 +140,7 @@ export function UploadModal({
       <form onSubmit={handleSubmit} className="p-5 sm:p-6 space-y-4">
         <div className="p-3 rounded-xl bg-indigo-500/10 border border-indigo-500/25 text-xs text-indigo-800 dark:text-indigo-200 flex items-center gap-2">
           <Sparkles className="w-4 h-4 shrink-0 text-cyan-500" />
-          <span>Magic-byte MIME verification runs on the server before sealing into blob storage.</span>
+          <span>Your file stays completely private until you choose someone to share it with.</span>
         </div>
 
         <label
@@ -177,7 +181,7 @@ export function UploadModal({
                 <CheckCircle2 className="w-8 h-8" />
               </motion.div>
               <span className="text-sm font-semibold text-emerald-700 dark:text-emerald-200">
-                Encrypted &amp; Sealed!
+                Saved privately!
               </span>
             </div>
           ) : uploading ? (
@@ -203,7 +207,7 @@ export function UploadModal({
                   className="stroke-cyan-500 transition-all duration-150"
                 />
               </svg>
-              <span className="text-sm font-mono font-semibold text-cyan-700 dark:text-cyan-300">
+              <span className="text-sm font-semibold text-cyan-700 dark:text-cyan-300">
                 {progress}%
               </span>
             </div>
@@ -213,10 +217,10 @@ export function UploadModal({
                 <Upload className="w-5 h-5" />
               </div>
               <span className="text-sm font-semibold text-center">
-                Drag &amp; drop your document here, or click to browse
+                Drag &amp; drop a file here, or click to pick one
               </span>
               <span className="text-xs text-[var(--text-muted)] text-center mt-1">
-                PDF, PNG/JPEG/WebP, TXT/MD/JSON/CSV, Office docs • Max 10 MB
+                PDF, images, text files, or Office documents • Up to 10 MB
               </span>
             </>
           )}
@@ -228,26 +232,25 @@ export function UploadModal({
           />
         </label>
 
-        {/* Selected File Preview Chip */}
         {file && fileVisual && !uploadedDone && (
           <div className="flex items-center justify-between gap-3 p-3 rounded-xl bg-[var(--surface-2)] border border-[var(--border-subtle)]">
             <div className="flex items-center gap-2.5 min-w-0">
               <span
-                className={`font-mono text-[11px] font-bold px-2 py-1 rounded-lg border shrink-0 ${fileVisual.chipClass}`}
+                className={`text-[11px] font-bold px-2 py-1 rounded-lg border shrink-0 ${fileVisual.chipClass}`}
               >
                 {fileVisual.shortLabel}
               </span>
               <div className="min-w-0">
                 <div className="text-xs font-medium truncate">{file.name}</div>
                 <div className="text-[11px] text-[var(--text-muted)]">
-                  {formatBytes(file.size)} • {file.type || 'Sniffed on server'}
+                  {formatBytes(file.size)}
                 </div>
               </div>
             </div>
             <button
               type="button"
               onClick={() => setFile(null)}
-              aria-label="Remove selected file"
+              aria-label="Remove chosen file"
               className="min-h-11 min-w-11 inline-flex items-center justify-center rounded-xl text-[var(--text-muted)] hover:text-rose-500 hover:bg-rose-500/10 cursor-pointer shrink-0"
             >
               <Trash2 className="w-4 h-4" />
@@ -260,14 +263,14 @@ export function UploadModal({
             className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5"
             htmlFor="vault-upload-title"
           >
-            Display Title
+            File Name
           </label>
           <input
             id="vault-upload-title"
             type="text"
             value={title}
             onChange={(e) => setTitle(e.target.value)}
-            placeholder="e.g. Q4 Compensation Architecture"
+            placeholder="e.g. Q4 Team Budget"
             className="w-full min-h-11 px-3.5 py-2 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-strong)] text-sm text-[var(--text-primary)]"
           />
         </div>
@@ -296,7 +299,7 @@ export function UploadModal({
             disabled={uploading || uploadedDone || !file}
             className="min-h-11 px-5 py-2 rounded-xl bg-gradient-to-r from-indigo-600 via-violet-600 to-cyan-600 hover:brightness-110 disabled:opacity-50 text-white text-sm font-medium cursor-pointer tv-btn-sheen"
           >
-            {uploading ? 'Uploading...' : uploadedDone ? 'Done' : 'Upload to Vault'}
+            {uploading ? 'Uploading...' : uploadedDone ? 'Saved' : COPY.nav.upload}
           </motion.button>
         </div>
       </form>

@@ -27,6 +27,13 @@ export type AccessResult =
  *   receives 403 Forbidden.
  * - Only the document owner or an admin can perform 'manage' or 'audit'.
  */
+function isShareExpired(expiresAt: string | null | undefined): boolean {
+  if (!expiresAt) return false;
+  const ms = Date.parse(expiresAt);
+  if (Number.isNaN(ms)) return true;
+  return ms <= Date.now();
+}
+
 export async function authorizeDocumentAccess(
   db: DbAdapter,
   user: AuthenticatedUser,
@@ -68,14 +75,14 @@ export async function authorizeDocumentAccess(
     return { allowed: false, status: 404, reason: 'not_found', document: doc };
   }
 
-  const share = await db.get<{ id: string; permission: SharePermission }>(
-    `SELECT id, permission
+  const share = await db.get<{ id: string; permission: SharePermission; expires_at: string | null }>(
+    `SELECT id, permission, expires_at
      FROM document_shares
      WHERE document_id = ? AND grantee_user_id = ? AND revoked_at IS NULL`,
     [documentId, user.id]
   );
 
-  if (!share) {
+  if (!share || isShareExpired(share.expires_at)) {
     return { allowed: false, status: 404, reason: 'not_found', document: doc };
   }
 
