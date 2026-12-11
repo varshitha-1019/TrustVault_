@@ -36,6 +36,7 @@ import {
   StepUploadIllustration,
 } from './Illustrations';
 import { ThemeToggle } from './ThemeToggle';
+import { OtpVerifyForm } from './OtpVerifyForm';
 
 const HeroCanvas = lazy(() => import('./HeroCanvas'));
 const VaultHeroIllustration = lazy(() => import('./VaultHeroIllustration'));
@@ -46,7 +47,7 @@ interface AuthScreenProps {
   onToggleTheme: () => void;
 }
 
-const PROMISE_STYLES = [
+const SERVICE_STYLES = [
   {
     icon: ShieldCheck,
     glow: 'group-hover:shadow-indigo-500/20',
@@ -161,6 +162,7 @@ export function AuthScreen({ onAuthenticated, theme, onToggleTheme }: AuthScreen
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [pendingVerifyEmail, setPendingVerifyEmail] = useState<string | null>(null);
 
   const [activeBlockIdx, setActiveBlockIdx] = useState(0);
   const [simulateTamper, setSimulateTamper] = useState(false);
@@ -199,11 +201,15 @@ export function AuthScreen({ onAuthenticated, theme, onToggleTheme }: AuthScreen
     return () => document.removeEventListener('visibilitychange', sync);
   }, [reducedMotion]);
 
-  const closeAuthModal = useCallback(() => setAuthModalOpen(false), []);
+  const closeAuthModal = useCallback(() => {
+    setAuthModalOpen(false);
+    setPendingVerifyEmail(null);
+  }, []);
   const closeMobileMenu = useCallback(() => setMobileMenuOpen(false), []);
 
   function openAuth(nextMode: 'login' | 'signup') {
     setMode(nextMode);
+    setPendingVerifyEmail(null);
     setError(null);
     setMobileMenuOpen(false);
     setAuthModalOpen(true);
@@ -227,14 +233,36 @@ export function AuthScreen({ onAuthenticated, theme, onToggleTheme }: AuthScreen
     setError(null);
     setSubmitting(true);
     try {
-      const res =
-        mode === 'login'
-          ? await api.login({ email, password })
-          : await api.signup({ email, name, password });
-      toast.success(mode === 'login' ? `Welcome back, ${res.user.name}` : 'Your account is ready');
-      setAuthModalOpen(false);
-      onAuthenticated(res.user);
+      if (mode === 'login') {
+        const res = await api.login({ email, password });
+        toast.success(`Welcome back, ${res.user.name}`);
+        setPendingVerifyEmail(null);
+        setAuthModalOpen(false);
+        onAuthenticated(res.user);
+      } else {
+        const res = await api.signup({ email, name, password });
+        if (res.requiresVerification) {
+          const targetEmail = res.email ?? email.trim().toLowerCase();
+          setPendingVerifyEmail(targetEmail);
+          toast.info(COPY.otp.title);
+          return;
+        }
+        if (res.user) {
+          toast.success('Your account is ready');
+          setPendingVerifyEmail(null);
+          setAuthModalOpen(false);
+          onAuthenticated(res.user);
+        }
+      }
     } catch (err) {
+      if (err instanceof ApiError && err.status === 403 && err.data?.requiresVerification) {
+        const targetEmail =
+          typeof err.data.email === 'string' ? err.data.email : email.trim().toLowerCase();
+        setError(null);
+        setPendingVerifyEmail(targetEmail);
+        toast.info(COPY.otp.title);
+        return;
+      }
       const msg =
         err instanceof ApiError
           ? toPlainErrorMessage(err.message, err.status)
@@ -247,7 +275,7 @@ export function AuthScreen({ onAuthenticated, theme, onToggleTheme }: AuthScreen
   }
 
   const navLinks = [
-    { href: '#promises', label: 'Our 5 promises' },
+    { href: '#services', label: 'Our 5 services' },
     { href: '#how-it-works', label: 'How it works' },
     { href: '#who-for', label: 'Who it is for' },
     { href: '#activity-history', label: 'Activity history' },
@@ -504,8 +532,8 @@ export function AuthScreen({ onAuthenticated, theme, onToggleTheme }: AuthScreen
           </div>
         </section>
 
-        {/* 5 PROMISES WE KEEP */}
-        <section id="promises" className="max-w-7xl mx-auto px-4 sm:px-6 py-12 sm:py-16 space-y-8">
+        {/* OUR 5 SERVICES */}
+        <section id="services" className="max-w-7xl mx-auto px-4 sm:px-6 py-12 sm:py-16 space-y-8">
           <motion.div
             initial={reducedMotion ? false : { opacity: 0, y: 14 }}
             whileInView={{ opacity: 1, y: 0 }}
@@ -516,16 +544,16 @@ export function AuthScreen({ onAuthenticated, theme, onToggleTheme }: AuthScreen
               Built-in Protection
             </span>
             <h2 className="text-2xl sm:text-4xl font-bold tracking-tight">
-              {COPY.landing.promisesHeading}
+              {COPY.landing.servicesHeading}
             </h2>
             <p className="text-sm sm:text-base text-[var(--text-secondary)]">
-              {COPY.landing.promisesSubheading}
+              {COPY.landing.servicesSubheading}
             </p>
           </motion.div>
 
           <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            {COPY.landing.promises.map((g, idx) => {
-              const style = PROMISE_STYLES[idx]!;
+            {COPY.landing.services.map((g, idx) => {
+              const style = SERVICE_STYLES[idx]!;
               const Icon = style.icon;
               return (
                 <motion.article
@@ -994,7 +1022,7 @@ export function AuthScreen({ onAuthenticated, theme, onToggleTheme }: AuthScreen
             <span>— {COPY.brand.footerTagline}</span>
           </div>
           <div className="flex flex-wrap items-center justify-center gap-4">
-            <a href="#promises" className="hover:text-[var(--text-primary)] py-2">5 promises</a>
+            <a href="#services" className="hover:text-[var(--text-primary)] py-2">Our 5 services</a>
             <a href="#how-it-works" className="hover:text-[var(--text-primary)] py-2">How it works</a>
             <a href="#faq" className="hover:text-[var(--text-primary)] py-2">Questions</a>
             <button
@@ -1071,7 +1099,7 @@ export function AuthScreen({ onAuthenticated, theme, onToggleTheme }: AuthScreen
             labelledBy="auth-dialog-title"
             maxWidthClass="max-w-md"
           >
-            <div className="p-5 sm:p-7 space-y-5">
+            <div className="p-3.5 sm:p-7 space-y-5">
               <div className="flex items-center justify-between gap-3">
                 <div className="flex items-center gap-2.5 min-w-0">
                   <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-indigo-500 via-violet-500 to-cyan-500 flex items-center justify-center text-white shrink-0">
@@ -1079,7 +1107,11 @@ export function AuthScreen({ onAuthenticated, theme, onToggleTheme }: AuthScreen
                   </div>
                   <div className="min-w-0">
                     <h2 id="auth-dialog-title" className="text-base font-semibold truncate">
-                      {mode === 'login' ? 'Sign in to TrustVault' : 'Create your private account'}
+                      {pendingVerifyEmail
+                        ? COPY.otp.title
+                        : mode === 'login'
+                          ? 'Sign in to TrustVault'
+                          : 'Create your private account'}
                     </h2>
                     <p className="text-xs text-[var(--text-muted)] truncate">
                       {COPY.brand.tagline}
@@ -1095,6 +1127,22 @@ export function AuthScreen({ onAuthenticated, theme, onToggleTheme }: AuthScreen
                   <X className="w-4 h-4" />
                 </button>
               </div>
+
+              {pendingVerifyEmail ? (
+                <OtpVerifyForm
+                  email={pendingVerifyEmail}
+                  onVerified={(user) => {
+                    setPendingVerifyEmail(null);
+                    setAuthModalOpen(false);
+                    onAuthenticated(user);
+                  }}
+                  onUseDifferentEmail={() => {
+                    setPendingVerifyEmail(null);
+                    setError(null);
+                  }}
+                />
+              ) : (
+                <>
 
               <div
                 role="tablist"
@@ -1274,6 +1322,8 @@ export function AuthScreen({ onAuthenticated, theme, onToggleTheme }: AuthScreen
                   </motion.button>
                 </div>
               </form>
+              </>
+              )}
             </div>
           </FocusDialog>
         )}

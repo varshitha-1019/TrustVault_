@@ -80,12 +80,21 @@ async function main() {
     assert.equal(res.status, 401);
   });
 
+  let requiresVerification = false;
   await step('Sign up Alice (owner), Bob (sharee), and Carol (stranger)', async () => {
     const rA = await apiFetch('/api/auth/signup', {
       method: 'POST',
       body: { email: `alice-${RUN_ID}@smoke.test`, name: 'Alice Smoke', password: PASS_PW },
     });
     assert.equal(rA.status, 201, `Alice signup failed (${rA.status})`);
+    const bodyA = await rA.json();
+    if (bodyA.requiresVerification) {
+      requiresVerification = true;
+      console.log(
+        'SKIP  Signup step: server has EMAIL_VERIFICATION=on (automated smoke test cannot read external email inboxes). Use manual OTP testing in DEPLOY.md.'
+      );
+      return;
+    }
     aliceCookie = extractCookie(rA);
 
     const rB = await apiFetch('/api/auth/signup', {
@@ -103,6 +112,13 @@ async function main() {
     assert.equal(rC.status, 201, `Carol signup failed (${rC.status})`);
     carolCookie = extractCookie(rC);
   });
+
+  if (requiresVerification) {
+    console.log(
+      `\nSKIPPED authenticated end-to-end steps against ${BASE_URL}: EMAIL_VERIFICATION is enabled.`
+    );
+    return;
+  }
 
   await step('Alice uploads a confidential document', async () => {
     const form = new FormData();

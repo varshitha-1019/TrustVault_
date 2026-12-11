@@ -1,23 +1,16 @@
 import { useEffect, useRef } from 'react';
-import { useReducedMotion } from 'framer-motion';
 
-interface HeroCanvasProps {
-  theme: 'dark' | 'light';
-}
-
-interface NodePoint {
+interface NodeParticle {
   x: number;
   y: number;
   vx: number;
   vy: number;
   r: number;
-  kind: 'node' | 'lock' | 'doc';
   hue: string;
 }
 
-export function HeroCanvas({ theme }: HeroCanvasProps) {
+export function HeroCanvas({ theme }: { theme: 'dark' | 'light' }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const reducedMotion = useReducedMotion();
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -25,107 +18,74 @@ export function HeroCanvas({ theme }: HeroCanvasProps) {
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    let animId = 0;
+    const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    let rafId = 0;
     let width = 0;
     let height = 0;
-    let dpr = 1;
 
     const palette =
       theme === 'dark'
-        ? ['#818cf8', '#a78bfa', '#22d3ee', '#f472b6']
-        : ['#4f46e5', '#7c3aed', '#0891b2', '#db2777'];
+        ? ['rgba(129, 140, 248, 0.7)', 'rgba(167, 139, 250, 0.65)', 'rgba(34, 211, 238, 0.7)']
+        : ['rgba(79, 70, 229, 0.45)', 'rgba(124, 58, 237, 0.4)', 'rgba(8, 145, 178, 0.45)'];
 
-    const nodes: NodePoint[] = Array.from({ length: 34 }, (_, i) => ({
-      x: ((i * 197) % 1000) / 1000,
-      y: ((i * 313) % 1000) / 1000,
-      vx: ((i % 7) - 3) * 0.00018,
-      vy: (((i + 3) % 7) - 3) * 0.00016,
-      r: i % 5 === 0 ? 3.2 : 1.9,
-      kind: i % 9 === 0 ? 'lock' : i % 7 === 0 ? 'doc' : 'node',
+    const particles: NodeParticle[] = Array.from({ length: 28 }, (_, i) => ({
+      x: Math.random(),
+      y: Math.random(),
+      vx: (Math.random() - 0.5) * 0.00045,
+      vy: (Math.random() - 0.5) * 0.00045,
+      r: (i % 3) + 1.5,
       hue: palette[i % palette.length]!,
     }));
 
     function resize() {
       if (!canvas) return;
-      const rect = canvas.getBoundingClientRect();
-      dpr = Math.min(window.devicePixelRatio || 1, 2);
-      width = Math.max(1, Math.floor(rect.width));
-      height = Math.max(1, Math.floor(rect.height));
-      canvas.width = Math.floor(width * dpr);
-      canvas.height = Math.floor(height * dpr);
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      width = canvas.clientWidth;
+      height = canvas.clientHeight;
+      canvas.width = Math.max(1, Math.floor(width * dpr));
+      canvas.height = Math.max(1, Math.floor(height * dpr));
+      ctx!.setTransform(dpr, 0, 0, dpr, 0, 0);
     }
 
-    function drawFrame(stepMotion: boolean) {
+    function drawFrame(advance: boolean) {
       if (!ctx) return;
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, width, height);
 
-      const lineColor = theme === 'dark' ? 'rgba(129, 140, 248, 0.14)' : 'rgba(79, 70, 229, 0.11)';
-      const maxDist = Math.min(180, Math.max(110, width * 0.14));
-
-      for (let i = 0; i < nodes.length; i += 1) {
-        const n = nodes[i]!;
-        if (stepMotion) {
-          n.x += n.vx;
-          n.y += n.vy;
-          if (n.x < 0.02 || n.x > 0.98) n.vx *= -1;
-          if (n.y < 0.02 || n.y > 0.98) n.vy *= -1;
+      for (let i = 0; i < particles.length; i++) {
+        const p = particles[i]!;
+        if (advance) {
+          p.x += p.vx;
+          p.y += p.vy;
+          if (p.x < 0 || p.x > 1) p.vx *= -1;
+          if (p.y < 0 || p.y > 1) p.vy *= -1;
         }
-      }
 
-      // Connect nearby nodes
-      ctx.lineWidth = 1;
-      for (let i = 0; i < nodes.length; i += 1) {
-        const a = nodes[i]!;
-        const ax = a.x * width;
-        const ay = a.y * height;
-        for (let j = i + 1; j < nodes.length; j += 1) {
-          const b = nodes[j]!;
-          const bx = b.x * width;
-          const by = b.y * height;
-          const dist = Math.hypot(ax - bx, ay - by);
-          if (dist < maxDist) {
-            ctx.globalAlpha = (1 - dist / maxDist) * 0.7;
-            ctx.strokeStyle = lineColor;
+        const px = p.x * width;
+        const py = p.y * height;
+
+        for (let j = i + 1; j < particles.length; j++) {
+          const q = particles[j]!;
+          const dx = px - q.x * width;
+          const dy = py - q.y * height;
+          const dist = Math.hypot(dx, dy);
+          if (dist < 140) {
+            ctx.strokeStyle =
+              theme === 'dark'
+                ? `rgba(129, 140, 248, ${(1 - dist / 140) * 0.2})`
+                : `rgba(79, 70, 229, ${(1 - dist / 140) * 0.14})`;
+            ctx.lineWidth = 1;
             ctx.beginPath();
-            ctx.moveTo(ax, ay);
-            ctx.lineTo(bx, by);
+            ctx.moveTo(px, py);
+            ctx.lineTo(q.x * width, q.y * height);
             ctx.stroke();
           }
         }
-      }
 
-      // Draw particles & subtle glyphs
-      for (let i = 0; i < nodes.length; i += 1) {
-        const n = nodes[i]!;
-        const px = n.x * width;
-        const py = n.y * height;
-        ctx.globalAlpha = theme === 'dark' ? 0.55 : 0.45;
-        ctx.fillStyle = n.hue;
-        ctx.strokeStyle = n.hue;
-
-        if (n.kind === 'lock') {
-          ctx.lineWidth = 1.3;
-          ctx.strokeRect(px - 5, py - 2, 10, 8);
-          ctx.beginPath();
-          ctx.arc(px, py - 2, 3.2, Math.PI, 0);
-          ctx.stroke();
-        } else if (n.kind === 'doc') {
-          ctx.lineWidth = 1.2;
-          ctx.strokeRect(px - 4.5, py - 6, 9, 12);
-          ctx.beginPath();
-          ctx.moveTo(px - 2.2, py - 1);
-          ctx.lineTo(px + 2.2, py - 1);
-          ctx.moveTo(px - 2.2, py + 2.5);
-          ctx.lineTo(px + 1.5, py + 2.5);
-          ctx.stroke();
-        } else {
-          ctx.beginPath();
-          ctx.arc(px, py, n.r, 0, Math.PI * 2);
-          ctx.fill();
-        }
+        ctx.fillStyle = p.hue;
+        ctx.beginPath();
+        ctx.arc(px, py, p.r, 0, Math.PI * 2);
+        ctx.fill();
       }
-      ctx.globalAlpha = 1;
     }
 
     resize();
@@ -136,50 +96,28 @@ export function HeroCanvas({ theme }: HeroCanvasProps) {
       return () => window.removeEventListener('resize', resize);
     }
 
-    let running = document.visibilityState !== 'hidden';
-
-    const loop = () => {
-      if (!running) return;
-      drawFrame(true);
-      animId = requestAnimationFrame(loop);
-    };
-
-    const onVisibility = () => {
-      if (document.visibilityState === 'hidden') {
-        running = false;
-        cancelAnimationFrame(animId);
-      } else {
-        running = true;
-        animId = requestAnimationFrame(loop);
+    function loop() {
+      if (!document.hidden) {
+        drawFrame(true);
       }
-    };
-
-    const onResize = () => {
-      resize();
-      drawFrame(false);
-    };
-
-    if (running) {
-      animId = requestAnimationFrame(loop);
+      rafId = requestAnimationFrame(loop);
     }
-    window.addEventListener('resize', onResize);
-    document.addEventListener('visibilitychange', onVisibility);
+
+    rafId = requestAnimationFrame(loop);
+    window.addEventListener('resize', resize);
 
     return () => {
-      running = false;
-      cancelAnimationFrame(animId);
-      window.removeEventListener('resize', onResize);
-      document.removeEventListener('visibilitychange', onVisibility);
+      cancelAnimationFrame(rafId);
+      window.removeEventListener('resize', resize);
     };
-  }, [theme, reducedMotion]);
+  }, [theme]);
 
   return (
     <canvas
       ref={canvasRef}
       aria-hidden="true"
-      className="pointer-events-none absolute inset-0 w-full h-full opacity-80"
+      className="pointer-events-none absolute inset-0 w-full h-full opacity-90"
     />
   );
 }
-
 export default HeroCanvas;

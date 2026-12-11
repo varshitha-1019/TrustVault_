@@ -13,7 +13,8 @@ import type {
 export class ApiError extends Error {
   constructor(
     message: string,
-    public readonly status: number
+    public readonly status: number,
+    public readonly data?: Record<string, unknown>
   ) {
     super(message);
   }
@@ -41,7 +42,8 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
   if (!res.ok) {
     throw new ApiError(
       typeof data.error === 'string' ? data.error : `Request failed (${res.status})`,
-      res.status
+      res.status,
+      data
     );
   }
   return data as T;
@@ -53,10 +55,32 @@ export const api = {
   },
 
   signup(payload: { email: string; name: string; password: string }) {
-    return requestJson<{ user: User }>('/api/auth/signup', {
+    return requestJson<{
+      user?: User;
+      requiresVerification?: boolean;
+      email?: string;
+      message?: string;
+    }>('/api/auth/signup', {
       method: 'POST',
       body: JSON.stringify(payload),
     });
+  },
+
+  verifyEmail(payload: { email: string; code: string }) {
+    return requestJson<{ user: User; verified: boolean }>('/api/auth/verify-email', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  resendCode(payload: { email: string }) {
+    return requestJson<{ ok: boolean; message: string; cooldownSeconds?: number }>(
+      '/api/auth/resend-code',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    );
   },
 
   login(payload: { email: string; password: string }) {

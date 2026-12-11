@@ -20,10 +20,11 @@ async function ensureUser(
   const nowIso = new Date().toISOString();
 
   await db.transaction(async (tx) => {
+    const verifiedVal = db.dialect === 'postgres' ? true : 1;
     await tx.run(
-      `INSERT INTO users (id, email, name, password_hash, role, created_at)
-       VALUES (?, ?, ?, ?, ?, ?)`,
-      [userId, email, name, passwordHash, role, nowIso]
+      `INSERT INTO users (id, email, name, password_hash, role, email_verified, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      [userId, email, name, passwordHash, role, verifiedVal, nowIso]
     );
     await appendAuditEvent(tx, {
       actorUserId: userId,

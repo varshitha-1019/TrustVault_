@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { SignJWT } from 'jose';
 import { Pool } from 'pg';
 import request from 'supertest';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -9,10 +10,12 @@ import { PostgresAdapter } from '../server/db/postgres.js';
 import { SqliteAdapter } from '../server/db/sqlite.js';
 import type { DbAdapter } from '../server/db/types.js';
 import { verifyAuditChain } from '../server/services/audit.js';
+import { clearTestMailOutbox, getTestMailOutbox } from '../server/services/mail.js';
 
 const IS_PG_SUITE = process.env.TEST_PG === 'true';
 const PG_URL =
   process.env.DATABASE_URL?.trim() || 'postgres://postgres:postgres@localhost:5432/trustvault';
+const TEST_JWT_SECRET = 'test-jwt-secret-must-be-at-least-32-bytes-long!';
 
 function makeTestConfig(overrides?: Partial<AppConfig>): AppConfig {
   return {
@@ -21,11 +24,15 @@ function makeTestConfig(overrides?: Partial<AppConfig>): AppConfig {
     isProduction: false,
     dataDir: './data-test',
     databaseUrl: IS_PG_SUITE ? PG_URL : undefined,
-    sessionTtlHours: 24,
+    jwtSecret: TEST_JWT_SECRET,
+    sessionTtlHours: 8,
     maxUploadBytes: 1024 * 1024, // 1 MB in tests for fast oversized upload test
     trustProxy: false,
     authRateLimitWindowMs: 60_000,
     authRateLimitMax: 25,
+    emailProvider: 'test',
+    emailProviderConfigured: true,
+    emailVerification: false,
     adminSeed: {
       email: 'admin@trustvault.test',
       password: 'AdminPassword!123',
@@ -43,6 +50,7 @@ describe(`TrustVault Security Guarantees & Hardening [${IS_PG_SUITE ? 'postgres'
   let pgSchema: string | undefined;
 
   beforeEach(async () => {
+    clearTestMailOutbox();
     const config = makeTestConfig();
     if (IS_PG_SUITE) {
       pgSchema = `tv_test_${crypto.randomBytes(6).toString('hex')}`;
@@ -565,14 +573,18 @@ describe(`TrustVault Security Guarantees & Hardening [${IS_PG_SUITE ? 'postgres'
     expect(dl.headers['content-disposition']).not.toContain('..');
   });
 
-  it('production startup checks refuse missing DATABASE_URL, APP_ORIGIN, or weak ADMIN_PASSWORD and honor proxy CSRF', async () => {
+  it('production startup checks refuse missing DATABASE_URL, APP_ORIGIN, weak JWT_SECRET, or weak ADMIN_PASSWORD and honor proxy CSRF', async () => {
     const baseProd: AppConfig = {
       ...makeTestConfig(),
       nodeEnv: 'production',
       isProduction: true,
       databaseUrl: 'postgres://user:pass@host:5432/trustvault',
       appOrigin: 'https://trustvault.onrender.com',
+      jwtSecret: 'prod-jwt-secret-key-must-be-at-least-32-chars!',
       trustProxy: 1,
+      emailProvider: 'none',
+      emailProviderConfigured: false,
+      emailVerification: false,
       adminSeed: {
         email: 'admin@trustvault.com',
         password: 'V@ult-K3y-2026!#99',
@@ -586,6 +598,9 @@ describe(`TrustVault Security Guarantees & Hardening [${IS_PG_SUITE ? 'postgres'
     );
     expect(() => validateProductionConfig({ ...baseProd, appOrigin: undefined })).toThrow(
       /APP_ORIGIN/
+    );
+    expect(() => validateProductionConfig({ ...baseProd, jwtSecret: 'too-short' })).toThrow(
+      /JWT_SECRET/
     );
     expect(() =>
       validateProductionConfig({
@@ -715,5 +730,231 @@ describe(`TrustVault Security Guarantees & Hardening [${IS_PG_SUITE ? 'postgres'
 
     const verification = await verifyAuditChain(db);
     expect(verification.valid).toBe(true);
+  });
+
+  it('rejects unknown email login with generic 401 and enforces hybrid HS256 JWT session checks', async () => {
+    const alice = await signupUser('alice@company.com', 'Alice');
+
+    // Unknown email vs wrong password return identical generic 401 with no account created
+    const unknownRes = await request(app)
+      .post('/api/auth/login')
+      .set(CSRF)
+      .send({ email: 'jagadeesh@gmail.com', password: 'SomePassword123!' });
+    const wrongPwRes = await request(app)
+      .post('/api/auth/login')
+      .set(CSRF)
+      .send({ email: 'alice@company.com', password: 'WrongPassword123!' });
+
+    expect(unknownRes.status).toBe(401);
+    expect(wrongPwRes.status).toBe(401);
+    expect(unknownRes.body).toEqual({ error: 'Invalid email or password' });
+    expect(wrongPwRes.body).toEqual(unknownRes.body);
+    expect(unknownRes.headers['set-cookie']).toBeUndefined();
+    expect(
+      await db.get('SELECT id FROM users WHERE email = ?', ['jagadeesh@gmail.com'])
+    ).toBeUndefined();
+
+    // Verify JWT shape in cookie (not in JSON body)
+    const loginRes = await request(app)
+      .post('/api/auth/login')
+      .set(CSRF)
+      .send({ email: 'alice@company.com', password: 'StrongPassword123!' });
+    expect(loginRes.status).toBe(200);
+    expect((loginRes.body as Record<string, unknown>).token).toBeUndefined();
+    const rawCookie = (loginRes.headers['set-cookie'] as unknown as string[])[0]!;
+    const jwtStr = rawCookie.split(';')[0]!.replace('tv_session=', '');
+    const parts = jwtStr.split('.');
+    expect(parts).toHaveLength(3);
+    const header = JSON.parse(Buffer.from(parts[0]!, 'base64url').toString('utf8'));
+    const payload = JSON.parse(Buffer.from(parts[1]!, 'base64url').toString('utf8'));
+    expect(header.alg).toBe('HS256');
+    expect(payload.sub).toBe(alice.user.id);
+    expect(typeof payload.jti).toBe('string');
+    expect(payload.iss).toBe('trustvault');
+    expect(payload.aud).toBe('trustvault');
+    expect(payload.exp - payload.iat).toBe(8 * 3600);
+
+    // Tampered token -> 401
+    const tamperedJwt = `${parts[0]}.${parts[1]}.${parts[2]!.slice(0, -2)}aa`;
+    expect(
+      (await request(app).get('/api/auth/me').set('Cookie', `tv_session=${tamperedJwt}`)).status
+    ).toBe(401);
+
+    // alg: none unsigned token -> 401
+    const noneHeader = Buffer.from(JSON.stringify({ alg: 'none', typ: 'JWT' })).toString('base64url');
+    const noneJwt = `${noneHeader}.${parts[1]}.`;
+    expect(
+      (await request(app).get('/api/auth/me').set('Cookie', `tv_session=${noneJwt}`)).status
+    ).toBe(401);
+
+    // Expired JWT -> 401
+    const expiredJwt = await new SignJWT({})
+      .setProtectedHeader({ alg: 'HS256', typ: 'JWT' })
+      .setSubject(alice.user.id)
+      .setJti(payload.jti as string)
+      .setIssuedAt(Math.floor(Date.now() / 1000) - 7200)
+      .setExpirationTime(Math.floor(Date.now() / 1000) - 60)
+      .setIssuer('trustvault')
+      .setAudience('trustvault')
+      .sign(new TextEncoder().encode(TEST_JWT_SECRET));
+    expect(
+      (await request(app).get('/api/auth/me').set('Cookie', `tv_session=${expiredJwt}`)).status
+    ).toBe(401);
+
+    // Wrong secret JWT -> 401
+    const wrongSecretJwt = await new SignJWT({})
+      .setProtectedHeader({ alg: 'HS256', typ: 'JWT' })
+      .setSubject(alice.user.id)
+      .setJti(payload.jti as string)
+      .setIssuedAt()
+      .setExpirationTime('8h')
+      .setIssuer('trustvault')
+      .setAudience('trustvault')
+      .sign(new TextEncoder().encode('completely-wrong-secret-key-32-chars-minimum!'));
+    expect(
+      (await request(app).get('/api/auth/me').set('Cookie', `tv_session=${wrongSecretJwt}`)).status
+    ).toBe(401);
+
+    // Logout deletes session row -> valid JWT dies immediately (401)
+    expect(
+      (await request(app).post('/api/auth/logout').set(CSRF).set('Cookie', `tv_session=${jwtStr}`))
+        .status
+    ).toBe(200);
+    expect(
+      (await request(app).get('/api/auth/me').set('Cookie', `tv_session=${jwtStr}`)).status
+    ).toBe(401);
+    expect(await db.get('SELECT id FROM sessions WHERE id = ?', [payload.jti])).toBeUndefined();
+  });
+
+  it('enforces email OTP verification, max attempts, expiry, reuse prevention, cooldown, and audit chain', async () => {
+    const otpConfig = makeTestConfig({ emailVerification: true });
+    const otpApp = createApp(db, otpConfig);
+
+    // 1. Signup creates unverified user, emits 1 signup audit row, sends 6-digit OTP, sets no cookie
+    const signupRes = await request(otpApp)
+      .post('/api/auth/signup')
+      .set(CSRF)
+      .send({ email: 'jagadeesh@gmail.com', name: 'Jagadeesh', password: 'StrongPassword123!' });
+    expect(signupRes.status).toBe(201);
+    expect(signupRes.body.requiresVerification).toBe(true);
+    expect(signupRes.headers['set-cookie']).toBeUndefined();
+
+    const outbox1 = getTestMailOutbox().filter((m) => m.email === 'jagadeesh@gmail.com');
+    expect(outbox1).toHaveLength(1);
+    const firstCode = outbox1[0]!.code;
+    expect(firstCode).toMatch(/^\d{6}$/);
+
+    // 2. Unverified user cannot log in or access documents
+    const unverifiedLogin = await request(otpApp)
+      .post('/api/auth/login')
+      .set(CSRF)
+      .send({ email: 'jagadeesh@gmail.com', password: 'StrongPassword123!' });
+    expect(unverifiedLogin.status).toBe(403);
+    expect(unverifiedLogin.body.requiresVerification).toBe(true);
+    expect(unverifiedLogin.headers['set-cookie']).toBeUndefined();
+    expect((await request(otpApp).get('/api/documents/owned')).status).toBe(401);
+
+    // 3. Unknown email on resend gives generic 200 response
+    const unknownResend = await request(otpApp)
+      .post('/api/auth/resend-code')
+      .set(CSRF)
+      .send({ email: 'nobody-here@example.com' });
+    expect(unknownResend.status).toBe(200);
+    expect(unknownResend.body.message).toBe('If that email exists, a code was sent.');
+
+    // 4. Resend cooldown blocks immediate resend (< 60s)
+    const cooldownRes = await request(otpApp)
+      .post('/api/auth/resend-code')
+      .set(CSRF)
+      .send({ email: 'jagadeesh@gmail.com' });
+    expect(cooldownRes.status).toBe(429);
+
+    // 5. After cooldown, resend issues a new code and invalidates the old code
+    await db.run('UPDATE email_otps SET last_sent_at = ?', ['2000-01-01T00:00:00.000Z']);
+    const resendOk = await request(otpApp)
+      .post('/api/auth/resend-code')
+      .set(CSRF)
+      .send({ email: 'jagadeesh@gmail.com' });
+    expect(resendOk.status).toBe(200);
+    expect(resendOk.body.message).toBe('If that email exists, a code was sent.');
+
+    const outbox2 = getTestMailOutbox().filter((m) => m.email === 'jagadeesh@gmail.com');
+    expect(outbox2).toHaveLength(2);
+    const secondCode = outbox2[1]!.code;
+
+    // Old code fails if different (or verify wrong code increments attempts)
+    if (secondCode !== firstCode) {
+      const oldCodeRes = await request(otpApp)
+        .post('/api/auth/verify-email')
+        .set(CSRF)
+        .send({ email: 'jagadeesh@gmail.com', code: firstCode });
+      expect(oldCodeRes.status).toBe(401);
+    }
+
+    // 6. Expired code fails
+    await db.run('UPDATE email_otps SET expires_at = ?, attempts = 0', ['2000-01-01T00:00:00.000Z']);
+    const expiredCodeRes = await request(otpApp)
+      .post('/api/auth/verify-email')
+      .set(CSRF)
+      .send({ email: 'jagadeesh@gmail.com', code: secondCode });
+    expect(expiredCodeRes.status).toBe(401);
+
+    // Restore future expiry and test max 5 wrong attempts -> 6th attempt blocked even with valid code
+    await db.run('UPDATE email_otps SET expires_at = ?, attempts = 0', [
+      new Date(Date.now() + 600_000).toISOString(),
+    ]);
+    const wrongCode = secondCode === '000000' ? '111111' : '000000';
+    for (let i = 0; i < 5; i++) {
+      const badRes = await request(otpApp)
+        .post('/api/auth/verify-email')
+        .set(CSRF)
+        .send({ email: 'jagadeesh@gmail.com', code: wrongCode });
+      expect(badRes.status).toBe(401);
+    }
+    const sixthAttempt = await request(otpApp)
+      .post('/api/auth/verify-email')
+      .set(CSRF)
+      .send({ email: 'jagadeesh@gmail.com', code: secondCode });
+    expect(sixthAttempt.status).toBe(429);
+
+    // 7. Request fresh code after cooldown, verify -> logs in with JWT cookie
+    await db.run('UPDATE email_otps SET last_sent_at = ?', ['2000-01-01T00:00:00.000Z']);
+    expect(
+      (
+        await request(otpApp)
+          .post('/api/auth/resend-code')
+          .set(CSRF)
+          .send({ email: 'jagadeesh@gmail.com' })
+      ).status
+    ).toBe(200);
+    const outbox3 = getTestMailOutbox().filter((m) => m.email === 'jagadeesh@gmail.com');
+    const thirdCode = outbox3[2]!.code;
+
+    const verifyRes = await request(otpApp)
+      .post('/api/auth/verify-email')
+      .set(CSRF)
+      .send({ email: 'jagadeesh@gmail.com', code: thirdCode });
+    expect(verifyRes.status).toBe(200);
+    expect(verifyRes.body.user.email).toBe('jagadeesh@gmail.com');
+    const verifiedCookie = (verifyRes.headers['set-cookie'] as unknown as string[])[0]!.split(';')[0]!;
+    expect((await request(otpApp).get('/api/documents/owned').set('Cookie', verifiedCookie)).status).toBe(
+      200
+    );
+
+    // 8. Code cannot be reused
+    const reuseRes = await request(otpApp)
+      .post('/api/auth/verify-email')
+      .set(CSRF)
+      .send({ email: 'jagadeesh@gmail.com', code: thirdCode });
+    expect(reuseRes.status).toBe(400);
+
+    // 9. Audit chain remains valid with exact-once logging
+    const logs = await db.all<{ action: string }>('SELECT action FROM audit_logs WHERE actor_email = ?', [
+      'jagadeesh@gmail.com',
+    ]);
+    expect(logs.filter((l) => l.action === 'signup')).toHaveLength(1);
+    expect(logs.filter((l) => l.action === 'login')).toHaveLength(1);
+    expect(logs.some((l) => l.action === 'login_failed')).toBe(true);
+    expect((await verifyAuditChain(db)).valid).toBe(true);
   });
 });

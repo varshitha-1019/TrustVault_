@@ -1,9 +1,12 @@
 import type { NextFunction, Request, Response } from 'express';
+import { SignJWT, jwtVerify } from 'jose';
 import type { AppConfig } from '../config.js';
 import type { DbAdapter, UserRole } from '../db/types.js';
-import { sha256Hex } from './crypto.js';
 
 export const SESSION_COOKIE_NAME = 'tv_session';
+export const JWT_ISSUER = 'trustvault';
+export const JWT_AUDIENCE = 'trustvault';
+export const JWT_EXPIRY = '8h';
 
 export interface AuthenticatedUser {
   id: string;
@@ -21,8 +24,44 @@ declare global {
   }
 }
 
-export function setSessionCookie(res: Response, rawToken: string, config: AppConfig): void {
-  res.cookie(SESSION_COOKIE_NAME, rawToken, {
+export async function signSessionJwt(opts: {
+  userId: string;
+  sessionId: string;
+  jwtSecret: string;
+}): Promise<string> {
+  const key = new TextEncoder().encode(opts.jwtSecret);
+  return new SignJWT({})
+    .setProtectedHeader({ alg: 'HS256', typ: 'JWT' })
+    .setSubject(opts.userId)
+    .setJti(opts.sessionId)
+    .setIssuedAt()
+    .setIssuer(JWT_ISSUER)
+    .setAudience(JWT_AUDIENCE)
+    .setExpirationTime(JWT_EXPIRY)
+    .sign(key);
+}
+
+export async function verifySessionJwt(
+  token: string,
+  jwtSecret: string
+): Promise<{ sub: string; jti: string } | null> {
+  try {
+    const key = new TextEncoder().encode(jwtSecret);
+    const { payload } = await jwtVerify(token, key, {
+      algorithms: ['HS256'],
+      issuer: JWT_ISSUER,
+      audience: JWT_AUDIENCE,
+    });
+    if (typeof payload.sub !== 'string' || !payload.sub) return null;
+    if (typeof payload.jti !== 'string' || !payload.jti) return null;
+    return { sub: payload.sub, jti: payload.jti };
+  } catch {
+    return null;
+  }
+}
+
+export function setSessionCookie(res: Response, jwtToken: string, config: AppConfig): void {
+  res.cookie(SESSION_COOKIE_NAME, jwtToken, {
     httpOnly: true,
     sameSite: 'lax',
     secure: config.isProduction,
@@ -109,7 +148,7 @@ export function createCsrfGuard(config: Pick<AppConfig, 'appOrigin' | 'trustProx
   };
 }
 
-export function attachSession(db: DbAdapter) {
+export function attachSession(db: DbAdapter, config: AppConfig) {
   return async (req: Request, _res: Response, next: NextFunction): Promise<void> => {
     try {
       const rawToken = req.cookies?.[SESSION_COOKIE_NAME];
@@ -118,7 +157,12 @@ export function attachSession(db: DbAdapter) {
         return;
       }
 
-      const tokenHash = sha256Hex(rawToken);
+      const claims = await verifySessionJwt(rawToken, config.jwtSecret);
+      if (!claims) {
+        next();
+        return;
+      }
+
       const nowIso = new Date().toISOString();
 
       const row = await db.get<{
@@ -129,6 +173,7 @@ export function attachSession(db: DbAdapter) {
         email: string;
         name: string;
         role: UserRole;
+        email_verified: boolean | number;
       }>(
         `SELECT
            s.id AS session_id,
@@ -137,14 +182,20 @@ export function attachSession(db: DbAdapter) {
            u.id AS user_id,
            u.email,
            u.name,
-           u.role
+           u.role,
+           u.email_verified
          FROM sessions s
          JOIN users u ON u.id = s.user_id
-         WHERE s.token_hash = ?`,
-        [tokenHash]
+         WHERE s.id = ? AND s.user_id = ?`,
+        [claims.jti, claims.sub]
       );
 
-      if (!row || row.revoked_at !== null || row.expires_at <= nowIso) {
+      if (
+        !row ||
+        row.revoked_at !== null ||
+        row.expires_at <= nowIso ||
+        (config.emailVerification && !Boolean(row.email_verified))
+      ) {
         next();
         return;
       }

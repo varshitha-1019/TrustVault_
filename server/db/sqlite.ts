@@ -35,8 +35,20 @@ export class SqliteAdapter implements DbAdapter {
         name TEXT NOT NULL,
         password_hash TEXT NOT NULL,
         role TEXT NOT NULL CHECK (role IN ('user', 'admin')),
+        email_verified INTEGER NOT NULL DEFAULT 0,
         created_at TEXT NOT NULL
       );
+
+      CREATE TABLE IF NOT EXISTS email_otps (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        code_hash TEXT NOT NULL,
+        expires_at TEXT NOT NULL,
+        attempts INTEGER NOT NULL DEFAULT 0,
+        last_sent_at TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_email_otps_user_id ON email_otps(user_id);
 
       CREATE TABLE IF NOT EXISTS sessions (
         id TEXT PRIMARY KEY,
@@ -115,6 +127,11 @@ export class SqliteAdapter implements DbAdapter {
         SELECT RAISE(ABORT, 'audit_logs is append-only and cannot be deleted');
       END;
     `);
+
+    const userColumns = await this.all<{ name: string }>('PRAGMA table_info(users)');
+    if (!userColumns.some((col) => col.name === 'email_verified')) {
+      this.db.exec('ALTER TABLE users ADD COLUMN email_verified INTEGER NOT NULL DEFAULT 1');
+    }
 
     const shareColumns = await this.all<{ name: string }>('PRAGMA table_info(document_shares)');
     if (!shareColumns.some((col) => col.name === 'expires_at')) {

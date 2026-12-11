@@ -98,8 +98,34 @@ export class PostgresAdapter implements DbAdapter {
         name TEXT NOT NULL,
         password_hash TEXT NOT NULL,
         role TEXT NOT NULL CHECK (role IN ('user', 'admin')),
+        email_verified BOOLEAN NOT NULL DEFAULT FALSE,
         created_at TEXT NOT NULL
       );
+
+      DO $$
+      BEGIN
+        IF NOT EXISTS (
+          SELECT 1
+          FROM information_schema.columns
+          WHERE table_schema = current_schema()
+            AND table_name = 'users'
+            AND column_name = 'email_verified'
+        ) THEN
+          ALTER TABLE users ADD COLUMN email_verified BOOLEAN NOT NULL DEFAULT TRUE;
+          ALTER TABLE users ALTER COLUMN email_verified SET DEFAULT FALSE;
+        END IF;
+      END $$;
+
+      CREATE TABLE IF NOT EXISTS email_otps (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        code_hash TEXT NOT NULL,
+        expires_at TEXT NOT NULL,
+        attempts INTEGER NOT NULL DEFAULT 0,
+        last_sent_at TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_email_otps_user_id ON email_otps(user_id);
 
       CREATE TABLE IF NOT EXISTS sessions (
         id TEXT PRIMARY KEY,

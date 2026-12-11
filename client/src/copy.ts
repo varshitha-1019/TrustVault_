@@ -48,36 +48,36 @@ export const COPY = {
       { metric: 'Private', label: "People without permission can't even tell the file exists", tone: 'rose' as const },
       { metric: 'Instant', label: "Remove someone's access and every old link stops working instantly", tone: 'cyan' as const },
       { metric: 'Locked', label: 'A tamper-proof activity history that can never be edited or deleted', tone: 'emerald' as const },
-      { metric: '5', label: '5 promises we keep on every single file', tone: 'violet' as const },
+      { metric: '5', label: 'Our 5 core services protecting every single file', tone: 'violet' as const },
     ],
-    promisesHeading: '5 promises we keep',
-    promisesSubheading:
-      'Every rule is enforced by the server, not hidden in your browser. Even if someone guesses a web address, they cannot get around these five rules.',
-    promises: [
+    servicesHeading: 'Our 5 services',
+    servicesSubheading:
+      'Every rule is enforced by the server, not hidden in your browser. Even if someone guesses a web address, they cannot bypass these five services.',
+    services: [
       {
-        code: 'Promise 1',
-        title: 'Share files with only the people you choose',
+        code: 'Service 1',
+        title: 'Private file storage',
         desc: "Every file starts completely private. People without permission can't even tell the file exists.",
       },
       {
-        code: 'Promise 2',
-        title: 'Take access back in one click',
-        desc: "Remove someone's access and every old link stops working instantly—even if they bookmarked it.",
-      },
-      {
-        code: 'Promise 3',
-        title: 'Choose view-only or download',
+        code: 'Service 2',
+        title: 'Choose who can view or download',
         desc: 'Let people read a file on screen without allowing downloads, or let them save a copy when needed.',
       },
       {
-        code: 'Promise 4',
-        title: 'Only the owner is in charge',
-        desc: 'Only you (the owner) can invite people, change permissions, set an end date, or delete the file.',
+        code: 'Service 3',
+        title: 'Instant access removal',
+        desc: "Remove someone's access and every old link stops working instantly—even if they bookmarked it.",
       },
       {
-        code: 'Promise 5',
-        title: 'See exactly who opened what and when',
+        code: 'Service 4',
+        title: 'Activity history you can trust',
         desc: 'A tamper-proof activity history that can never be edited or deleted records every share, view, and blocked attempt.',
+      },
+      {
+        code: 'Service 5',
+        title: 'Secure sign-in with email verification',
+        desc: 'New accounts confirm a real email address with a 6-digit code so nobody can register with a fake email.',
       },
     ],
     howItWorksHeading: 'How it works in 3 simple steps',
@@ -270,6 +270,7 @@ export const COPY = {
     heading: 'For technical reviewers',
     summary: 'Inspect the underlying security controls, database guarantees, and HTTP behavior.',
     bullets: [
+      'Signed JWT session cookie, checked against a server-side session on every request; email verification by one-time code.',
       'Anti-enumeration 404 policy: non-owner, non-shared, expired, revoked, nonexistent, and deleted document requests return identical 404 responses on every /api/documents/* and /api/shares/token/* route.',
       'Server-enforced RBAC/ABAC: VIEW-only grantees receive 403 Forbidden on /download and 404 on owner management routes (/shares, DELETE, /audit).',
       'Instant revocation & live expiry: every request checks revoked_at IS NULL and expires_at > now with Cache-Control: no-store and disabled ETags.',
@@ -277,14 +278,45 @@ export const COPY = {
       'Upload hardening: 10 MB cap, magic-byte MIME sniffing, database blob storage outside webroot, and sandboxed CSP for inline HTML/SVG previews.',
     ],
   },
+
+  otp: {
+    title: 'Check your email',
+    subtitlePrefix: 'We sent a 6-digit code to',
+    expiresNote: 'Enter the code within 10 minutes to verify your account and sign in.',
+    verifyButton: 'Verify & Sign In',
+    verifyingButton: 'Checking code...',
+    verifiedHeading: 'Email verified!',
+    verifiedSub: 'Taking you to your private vault...',
+    resendButton: 'Resend code',
+    sendingButton: 'Sending...',
+    resendCooldownPrefix: 'Resend available in',
+    resentToast: 'If your account needs verification, a fresh 6-digit code is on its way.',
+    differentEmail: 'Use a different email',
+    incompleteCode: 'Please enter all 6 digits from your email.',
+  },
 } as const;
 
 export function toPlainErrorMessage(raw: string | undefined, status?: number): string {
+  const lower = (raw ?? '').toLowerCase();
+  if (lower.includes('invalid email or password')) {
+    return 'Incorrect email or password.';
+  }
+  if (lower.includes('please verify your email')) {
+    return 'Please verify your email first. We sent a 6-digit code to your inbox.';
+  }
+  if (
+    lower.includes('verification code') ||
+    lower.includes('wrong attempts') ||
+    lower.includes('request another code') ||
+    lower.includes('request a new code') ||
+    lower.includes('6-digit')
+  ) {
+    return raw!;
+  }
   if (status === 401) return COPY.errors.signInFirst;
   if (status === 403) return COPY.errors.noPermission;
   if (status === 404) return COPY.errors.fileNotFound;
   if (!raw) return COPY.errors.generic;
-  const lower = raw.toLowerCase();
   if (lower.includes('not found') || lower.includes('revoked') || lower.includes('expired')) {
     return COPY.errors.accessRemoved;
   }

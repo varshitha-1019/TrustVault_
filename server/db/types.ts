@@ -21,6 +21,17 @@ export interface UserRow {
   name: string;
   password_hash: string;
   role: UserRole;
+  email_verified: boolean | number;
+  created_at: string;
+}
+
+export interface EmailOtpRow {
+  id: string;
+  user_id: string;
+  code_hash: string;
+  expires_at: string;
+  attempts: number;
+  last_sent_at: string;
   created_at: string;
 }
 

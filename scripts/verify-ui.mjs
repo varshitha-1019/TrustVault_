@@ -121,19 +121,46 @@ async function main() {
     );
   });
 
-  const server = spawn(process.execPath, ['dist/server/index.js'], {
+    const server = spawn(process.execPath, ['dist/server/index.js'], {
     cwd: process.cwd(),
     env: {
       ...process.env,
       PORT: String(PORT),
       DATA_DIR: tmpDataDir,
       NODE_ENV: 'development',
+      EMAIL_VERIFICATION: 'on',
+      EMAIL_PROVIDER: 'console',
       AUTH_RATE_LIMIT_MAX: '1000',
       ADMIN_EMAIL: 'admin@trustvault.test',
       ADMIN_PASSWORD: 'AdminVault!2026',
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
+
+  const otpByEmail = new Map();
+  let stdoutBuffer = '';
+  server.stdout?.on('data', (chunk) => {
+    stdoutBuffer += chunk.toString();
+    const lines = stdoutBuffer.split(/\r?\n/);
+    stdoutBuffer = lines.pop() ?? '';
+    for (const line of lines) {
+      const m = /\[TrustVault DEV MAIL\] Verification code for ([^:]+): (\d{6})/.exec(line);
+      if (m) {
+        otpByEmail.set(m[1].trim().toLowerCase(), m[2]);
+      }
+    }
+  });
+
+  async function waitForOtp(email, timeoutMs = 6000) {
+    const key = email.trim().toLowerCase();
+    const start = Date.now();
+    while (Date.now() - start < timeoutMs) {
+      const code = otpByEmail.get(key);
+      if (code) return code;
+      await new Promise((r) => setTimeout(r, 80));
+    }
+    throw new Error(`Timed out waiting for OTP console output for ${email}`);
+  }
 
   let browser;
   try {
@@ -172,6 +199,12 @@ async function main() {
     const page = await context.newPage();
 
     await page.goto(`${BASE_URL}/?nosplash=1&notour=1`, { waitUntil: 'networkidle' });
+    await page.waitForSelector('text=Our 5 services');
+    assert.equal(
+      await page.evaluate(() => /\bpromises?\b/i.test(document.body.innerText)),
+      false,
+      'Landing page still contains the word "promise(s)"'
+    );
     await assertNoJargon(page, 'landing-dark');
     await assertZeroAxeViolations(page, 'landing-dark-1440');
     await snap(page, 'landing-dark-1440.png');
@@ -204,8 +237,42 @@ async function main() {
     assert.equal(await page.evaluate(() => document.activeElement?.id), 'auth-password');
 
     await page.getByRole('button', { name: 'Create Account' }).last().click();
+    await page.waitForSelector('text=Check your email');
+    await page.waitForSelector('text=a****@trustvault.test');
+    await assertNoJargon(page, 'otp-verify-screen');
+
+    // Verify Resend countdown is visible & disabled during cooldown
+    await page.waitForSelector('button:has-text("Resend available in")');
+
+    // Type wrong 6-digit code continuously across OTP boxes to verify auto-advance & focus
+    await page.click('#otp-digit-1');
+    await page.keyboard.type('000000');
+    for (let i = 1; i <= 6; i += 1) {
+      assert.equal(await page.inputValue(`#otp-digit-${i}`), '0');
+    }
+    assert.equal(await page.evaluate(() => document.activeElement?.id), 'otp-digit-6');
+    await page.getByRole('button', { name: 'Verify & Sign In' }).click();
+    await page.waitForSelector('text=Invalid or expired verification code');
+    await assertZeroAxeViolations(page, 'otp-verify-dark-1440');
+    await snap(page, 'otp-verify-dark-1440.png');
+
+    // Verify 320px OTP dialog has zero horizontal overflow
+    await page.setViewportSize({ width: 320, height: 900 });
+    await page.waitForTimeout(100);
+    await assertNoHorizontalScroll(page, 'otp-verify-dark-320');
+    await page.setViewportSize({ width: 1440, height: 900 });
+
+    // Read real 6-digit code from dev console output, clear via Backspace, enter via paste/typing, and verify
+    const aliceCode = await waitForOtp('alice@trustvault.test');
+    await page.click('#otp-digit-6');
+    for (let i = 0; i < 6; i += 1) {
+      await page.keyboard.press('Backspace');
+    }
+    assert.equal(await page.evaluate(() => document.activeElement?.id), 'otp-digit-1');
+    await page.keyboard.type(aliceCode);
+    await page.getByRole('button', { name: 'Verify & Sign In' }).click();
     await page.waitForSelector('text=Welcome back,');
-    console.log('PASS  Signup modal continuous typing preserves focus & creates Alice');
+    console.log('PASS  Signup modal + 6-box email OTP flow (wrong code, countdown, backspace, 320px, verify)');
 
     // First-login guided tour check: force open via Help -> Replay Guided Tour
     await page.getByRole('button', { name: /Help & Glossary/i }).click();
@@ -251,20 +318,36 @@ async function main() {
     // Empty dashboard screenshot
     await snap(page, 'dashboard-empty-dark-1440.png');
 
-    // Create Bob & Carol via API
-    await page.evaluate(async (pw) => {
-      for (const u of [
-        { email: 'bob@trustvault.test', name: 'Bob Martinez', password: pw },
-        { email: 'carol@trustvault.test', name: 'Carol Nguyen', password: pw },
-        { email: 'dave@trustvault.test', name: 'Dave Patel', password: pw },
-      ]) {
+    // Create Bob, Carol & Dave via signup + OTP verification
+    for (const u of [
+      { email: 'bob@trustvault.test', name: 'Bob Martinez', password: PASS_PW },
+      { email: 'carol@trustvault.test', name: 'Carol Nguyen', password: PASS_PW },
+      { email: 'dave@trustvault.test', name: 'Dave Patel', password: PASS_PW },
+    ]) {
+      otpByEmail.delete(u.email.toLowerCase());
+      await page.evaluate(async (payload) => {
         const res = await fetch('/api/auth/signup', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'TrustVault' },
-          body: JSON.stringify(u),
+          body: JSON.stringify(payload),
         });
-        if (!res.ok) throw new Error(`Signup failed for ${u.email}`);
-      }
+        if (!res.ok) throw new Error(`Signup failed for ${payload.email}`);
+      }, u);
+      const otpCode = await waitForOtp(u.email);
+      await page.evaluate(
+        async ({ email, code }) => {
+          const vRes = await fetch('/api/auth/verify-email', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'TrustVault' },
+            body: JSON.stringify({ email, code }),
+          });
+          if (!vRes.ok) throw new Error(`OTP verify failed for ${email}`);
+        },
+        { email: u.email, code: otpCode }
+      );
+    }
+
+    await page.evaluate(async (pw) => {
       await fetch('/api/auth/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'TrustVault' },

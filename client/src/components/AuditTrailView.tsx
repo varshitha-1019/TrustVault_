@@ -5,24 +5,22 @@ import {
   ChevronRight,
   Download,
   Eye,
+  KeyRound,
   Link2,
   Lock,
   LogIn,
   LogOut,
   RefreshCw,
-  Share2,
   ShieldAlert,
   ShieldCheck,
   Trash2,
   Unlink,
   Upload,
   UserPlus,
-  type LucideIcon,
+  ZapOff,
 } from 'lucide-react';
 import { api, type AuditPagination } from '../api';
-import { COPY, formatAuditSentence, formatFriendlyDateTime } from '../copy';
 import type { AuditLogEntry, AuditVerification } from '../types';
-import { HelpTip } from './HelpTip';
 
 interface AuditTrailViewProps {
   logs: AuditLogEntry[];
@@ -43,77 +41,68 @@ interface AuditTrailViewProps {
   title?: string;
 }
 
-const ACTION_META: Record<string, { badge: string; iconBg: string; icon: LucideIcon }> = {
+const ACTION_META: Record<
+  string,
+  { badge: string; Icon: typeof Upload }
+> = {
   upload: {
-    badge: 'bg-cyan-500/15 text-cyan-800 dark:text-cyan-200 border-cyan-500/35',
-    iconBg: 'bg-cyan-500/15 border-cyan-500/35 text-cyan-700 dark:text-cyan-300',
-    icon: Upload,
+    badge: 'bg-violet-500/15 text-violet-800 dark:text-violet-200 border-violet-500/35',
+    Icon: Upload,
   },
   share: {
-    badge: 'bg-emerald-500/15 text-emerald-800 dark:text-emerald-200 border-emerald-500/35',
-    iconBg: 'bg-emerald-500/15 border-emerald-500/35 text-emerald-700 dark:text-emerald-300',
-    icon: Share2,
+    badge: 'bg-cyan-500/15 text-cyan-800 dark:text-cyan-200 border-cyan-500/35',
+    Icon: KeyRound,
   },
   share_updated: {
-    badge: 'bg-teal-500/15 text-teal-800 dark:text-teal-200 border-teal-500/35',
-    iconBg: 'bg-teal-500/15 border-teal-500/35 text-teal-700 dark:text-teal-300',
-    icon: Share2,
+    badge: 'bg-indigo-500/15 text-indigo-800 dark:text-indigo-200 border-indigo-500/35',
+    Icon: KeyRound,
   },
   revoke: {
-    badge: 'bg-amber-500/15 text-amber-800 dark:text-amber-200 border-amber-500/35',
-    iconBg: 'bg-amber-500/15 border-amber-500/35 text-amber-700 dark:text-amber-300',
-    icon: Unlink,
+    badge: 'bg-rose-500/15 text-rose-800 dark:text-rose-200 border-rose-500/35',
+    Icon: ZapOff,
   },
   view: {
-    badge: 'bg-indigo-500/15 text-indigo-800 dark:text-indigo-200 border-indigo-500/35',
-    iconBg: 'bg-indigo-500/15 border-indigo-500/35 text-indigo-700 dark:text-indigo-300',
-    icon: Eye,
+    badge: 'bg-cyan-500/15 text-cyan-800 dark:text-cyan-200 border-cyan-500/35',
+    Icon: Eye,
   },
   download: {
-    badge: 'bg-violet-500/15 text-violet-800 dark:text-violet-200 border-violet-500/35',
-    iconBg: 'bg-violet-500/15 border-violet-500/35 text-violet-700 dark:text-violet-300',
-    icon: Download,
+    badge: 'bg-emerald-500/15 text-emerald-800 dark:text-emerald-200 border-emerald-500/35',
+    Icon: Download,
   },
   delete: {
     badge: 'bg-rose-500/15 text-rose-800 dark:text-rose-200 border-rose-500/35',
-    iconBg: 'bg-rose-500/15 border-rose-500/35 text-rose-700 dark:text-rose-300',
-    icon: Trash2,
+    Icon: Trash2,
   },
   login: {
     badge: 'bg-slate-500/15 text-slate-800 dark:text-slate-200 border-slate-500/35',
-    iconBg: 'bg-slate-500/15 border-slate-500/30 text-slate-700 dark:text-slate-300',
-    icon: LogIn,
+    Icon: LogIn,
   },
   signup: {
     badge: 'bg-slate-500/15 text-slate-800 dark:text-slate-200 border-slate-500/35',
-    iconBg: 'bg-slate-500/15 border-slate-500/30 text-slate-700 dark:text-slate-300',
-    icon: UserPlus,
+    Icon: UserPlus,
   },
   logout: {
     badge: 'bg-slate-500/10 text-slate-700 dark:text-slate-300 border-slate-500/25',
-    iconBg: 'bg-slate-500/10 border-slate-500/25 text-slate-600 dark:text-slate-300',
-    icon: LogOut,
+    Icon: LogOut,
   },
   login_failed: {
-    badge: 'bg-rose-500/15 text-rose-800 dark:text-rose-200 border-rose-500/35',
-    iconBg: 'bg-rose-500/15 border-rose-500/35 text-rose-700 dark:text-rose-300',
-    icon: ShieldAlert,
+    badge: 'bg-amber-500/15 text-amber-800 dark:text-amber-200 border-amber-500/35',
+    Icon: ShieldAlert,
   },
   access_denied: {
     badge: 'bg-rose-600/20 text-rose-800 dark:text-rose-200 border-rose-500/40',
-    iconBg: 'bg-rose-500/20 border-rose-500/40 text-rose-700 dark:text-rose-300',
-    icon: ShieldAlert,
+    Icon: ShieldAlert,
   },
 };
 
 const QUICK_FILTER_CHIPS = [
   { id: '', label: 'All' },
-  { id: 'upload', label: COPY.auditActions.upload },
-  { id: 'share', label: COPY.auditActions.share },
-  { id: 'view', label: COPY.auditActions.view },
-  { id: 'download', label: COPY.auditActions.download },
-  { id: 'revoke', label: COPY.auditActions.revoke },
-  { id: 'access_denied', label: COPY.auditActions.access_denied },
+  { id: 'upload', label: 'Upload' },
+  { id: 'share', label: 'Share' },
+  { id: 'view', label: 'View' },
+  { id: 'download', label: 'Download' },
+  { id: 'revoke', label: 'Revoke' },
+  { id: 'access_denied', label: 'Denied' },
 ];
 
 export function AuditTrailView({
@@ -132,7 +121,7 @@ export function AuditTrailView({
   onToDateChange,
   onPageChange,
   onRefresh,
-  title = COPY.landing.activityPreviewTitle,
+  title = 'Immutable Audit Trail',
 }: AuditTrailViewProps) {
   const recentBlocks = [...logs].slice(0, 5).reverse();
 
@@ -141,15 +130,14 @@ export function AuditTrailView({
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
-            <h2 className="text-lg sm:text-xl font-bold">{title}</h2>
+            <h2 className="text-lg font-semibold">{title}</h2>
             <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-medium bg-indigo-500/15 text-indigo-800 dark:text-indigo-200 border border-indigo-500/30">
               <Lock className="w-3 h-3" />
-              Tamper-proof
+              Append-Only Ledger
             </span>
-            <HelpTip label="About tamper-proof activity history" text={COPY.tooltips.tamperProof} />
           </div>
           <p className="text-xs text-[var(--text-muted)] mt-0.5">
-            Every share, open, download, and blocked attempt is saved permanently and can never be edited.
+            SHA-256 hash-chained events guarded by database triggers &amp; 405 mutation blocks.
           </p>
         </div>
 
@@ -164,7 +152,7 @@ export function AuditTrailView({
             className="min-h-11 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[var(--border-strong)] bg-[var(--surface-1)] hover:bg-[var(--surface-2)] text-xs font-medium"
           >
             <Download className="w-3.5 h-3.5" />
-            Download CSV report
+            Export CSV
           </a>
           <button
             type="button"
@@ -172,40 +160,40 @@ export function AuditTrailView({
             className="min-h-11 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[var(--border-strong)] bg-[var(--surface-1)] hover:bg-[var(--surface-2)] text-xs font-medium cursor-pointer"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-            Check &amp; Refresh
+            Verify &amp; Refresh
           </button>
         </div>
       </div>
 
-      {/* Integrity Check Header + Friendly Linked Blocks */}
+      {/* Glowing Linked-Blocks Hash-Chain Header */}
       {verification && (
         <div
-          className={`rounded-3xl border p-4 sm:p-5 space-y-3.5 backdrop-blur-xl shadow-lg ${
+          className={`rounded-2xl border p-4 sm:p-5 space-y-3.5 backdrop-blur-xl transition ${
             verification.valid
-              ? 'bg-emerald-500/10 border-emerald-500/35 shadow-emerald-500/10'
-              : 'bg-rose-500/15 border-rose-500/45 shadow-rose-500/15'
+              ? 'bg-emerald-500/10 border-emerald-500/35 shadow-[0_0_28px_rgba(16,185,129,0.12)]'
+              : 'bg-rose-500/15 border-rose-500/45 shadow-[0_0_28px_rgba(244,63,94,0.18)]'
           }`}
         >
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
             <div className="flex items-center gap-2 font-semibold">
+              {verification.valid ? (
+                <ShieldCheck className="w-4 h-4 text-emerald-700 dark:text-emerald-300 shrink-0" />
+              ) : (
+                <ShieldAlert className="w-4 h-4 text-rose-700 dark:text-rose-300 shrink-0" />
+              )}
               <span
-                className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full border ${
+                className={
                   verification.valid
-                    ? 'bg-emerald-500/20 border-emerald-500/40 text-emerald-900 dark:text-emerald-100'
-                    : 'bg-rose-500/20 border-rose-500/40 text-rose-900 dark:text-rose-100'
-                }`}
+                    ? 'text-emerald-800 dark:text-emerald-200'
+                    : 'text-rose-800 dark:text-rose-200'
+                }
               >
-                {verification.valid ? (
-                  <ShieldCheck className="w-4 h-4 text-emerald-700 dark:text-emerald-300 shrink-0" />
-                ) : (
-                  <ShieldAlert className="w-4 h-4 text-rose-700 dark:text-rose-300 shrink-0" />
-                )}
                 {verification.valid
-                  ? `History checked: nothing has been changed (${verification.checkedCount} entries checked)`
-                  : `Warning: a record was changed. Problem found at entry number ${verification.brokenAtSeq}`}
+                  ? `Chain verified ✓ (${verification.checkedCount} sequential SHA-256 blocks intact)`
+                  : `Broken at #${verification.brokenAtSeq} — ${verification.reason}`}
               </span>
             </div>
-            <span className="text-xs text-[var(--text-muted)]">
+            <span className="font-mono text-xs text-[var(--text-muted)]">
               {verification.checkedCount} entries
             </span>
           </div>
@@ -214,7 +202,7 @@ export function AuditTrailView({
             <div
               tabIndex={0}
               role="region"
-              aria-label="Recent activity blocks"
+              aria-label="Recent audit hash-chain blocks"
               className="flex items-stretch gap-2 overflow-x-auto pb-1.5 pt-1 rounded-xl"
             >
               {recentBlocks.map((block, i) => {
@@ -223,16 +211,13 @@ export function AuditTrailView({
                   !verification.valid &&
                   verification.brokenAtSeq !== null &&
                   block.seq >= verification.brokenAtSeq;
-                const friendlyAction = COPY.auditActions[block.action] ?? block.action;
-                const actorShort = block.actor_email.split('@')[0] || block.actor_email;
-
                 return (
                   <div key={block.id} className="flex items-center gap-2 shrink-0">
                     <motion.div
                       initial={{ opacity: 0, y: 6, scale: 0.95 }}
                       animate={{ opacity: 1, y: 0, scale: 1 }}
                       transition={{ duration: 0.22, delay: i * 0.04 }}
-                      className={`min-w-[164px] px-3.5 py-2.5 rounded-2xl border text-xs shadow-sm transition ${
+                      className={`min-w-[144px] px-3.5 py-2.5 rounded-2xl border text-xs font-mono shadow-sm transition ${
                         isBrokenBlock
                           ? 'bg-rose-500/20 border-rose-500 text-rose-900 dark:text-rose-100 ring-2 ring-rose-500/35'
                           : isAfterBreak
@@ -250,15 +235,15 @@ export function AuditTrailView({
                           />
                           #{block.seq}
                         </span>
-                        <span className="text-[11px] font-medium px-1.5 py-0.5 rounded bg-[var(--surface-2)] text-[var(--text-secondary)]">
-                          {friendlyAction}
+                        <span className="text-[11px] font-sans font-medium px-1.5 py-0.5 rounded bg-[var(--surface-2)] text-[var(--text-secondary)]">
+                          {block.action}
                         </span>
                       </div>
-                      <div className="text-xs font-medium mt-1.5 truncate">
-                        {actorShort}
+                      <div className="text-[11px] text-[var(--text-muted)] mt-1.5">
+                        prev: {block.prev_hash.slice(0, 6)}…
                       </div>
-                      <div className="text-[11px] text-[var(--text-muted)] mt-0.5 truncate">
-                        {block.document_title || formatFriendlyDateTime(block.occurred_at)}
+                      <div className="text-[11px] font-medium mt-0.5">
+                        hash: {block.entry_hash.slice(0, 8)}…
                       </div>
                     </motion.div>
 
@@ -307,59 +292,57 @@ export function AuditTrailView({
         </div>
       )}
 
-      {/* Filter Chips + Inputs */}
+      {/* Filter Chips + User/Date Inputs */}
       {(onActionFilterChange || onUserFilterChange) && (
-        <div className="p-4 rounded-2xl vault-glass space-y-3">
-          {onActionFilterChange && (
-            <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Quick activity filters">
-              {QUICK_FILTER_CHIPS.map((chip) => {
-                const active = actionFilter === chip.id;
-                return (
-                  <button
-                    key={chip.id || 'all'}
-                    type="button"
-                    aria-pressed={active}
-                    onClick={() => onActionFilterChange(chip.id)}
-                    className={`min-h-11 px-3 rounded-xl text-xs font-medium border transition cursor-pointer ${
-                      active
-                        ? 'bg-indigo-500/15 border-indigo-500/40 text-indigo-800 dark:text-indigo-200'
-                        : 'bg-[var(--surface-2)] border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-[var(--text-primary)]'
-                    }`}
-                  >
-                    {chip.label}
-                  </button>
-                );
-              })}
-            </div>
-          )}
+        <div className="p-3.5 rounded-2xl vault-glass space-y-3">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {QUICK_FILTER_CHIPS.map((chip) => {
+              const active = actionFilter === chip.id;
+              return (
+                <button
+                  key={chip.label}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => onActionFilterChange?.(chip.id)}
+                  className={`min-h-11 px-3 rounded-xl text-xs font-medium border transition cursor-pointer ${
+                    active
+                      ? 'bg-indigo-500/20 border-indigo-500/45 text-indigo-800 dark:text-indigo-200'
+                      : 'bg-[var(--surface-1)] border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  {chip.label}
+                </button>
+              );
+            })}
+          </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
             <select
-              aria-label="Filter by event type"
+              aria-label="Filter by action"
               value={actionFilter}
               onChange={(e) => onActionFilterChange?.(e.target.value)}
               className="min-h-11 px-3 py-2 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-strong)] text-xs text-[var(--text-primary)]"
             >
-              <option value="">All events</option>
-              <option value="upload">{COPY.auditActions.upload}</option>
-              <option value="share">{COPY.auditActions.share}</option>
-              <option value="share_updated">{COPY.auditActions.share_updated}</option>
-              <option value="revoke">{COPY.auditActions.revoke}</option>
-              <option value="view">{COPY.auditActions.view}</option>
-              <option value="download">{COPY.auditActions.download}</option>
-              <option value="delete">{COPY.auditActions.delete}</option>
-              <option value="login">{COPY.auditActions.login}</option>
-              <option value="login_failed">{COPY.auditActions.login_failed}</option>
-              <option value="logout">{COPY.auditActions.logout}</option>
-              <option value="access_denied">{COPY.auditActions.access_denied}</option>
+              <option value="">All Actions</option>
+              <option value="upload">upload</option>
+              <option value="share">share</option>
+              <option value="share_updated">share_updated</option>
+              <option value="revoke">revoke</option>
+              <option value="view">view</option>
+              <option value="download">download</option>
+              <option value="delete">delete</option>
+              <option value="login">login</option>
+              <option value="login_failed">login_failed</option>
+              <option value="logout">logout</option>
+              <option value="access_denied">access_denied</option>
             </select>
 
             <input
               type="text"
-              aria-label="Filter by person email"
+              aria-label="Filter by actor or target user"
               value={userFilter}
               onChange={(e) => onUserFilterChange?.(e.target.value)}
-              placeholder="Filter by email..."
+              placeholder="Filter by email or user ID..."
               className="min-h-11 px-3 py-2 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-strong)] text-xs text-[var(--text-primary)]"
             />
 
@@ -382,89 +365,83 @@ export function AuditTrailView({
         </div>
       )}
 
-      {/* Vertical Timeline with Friendly Sentences + Collapsed Technical Details */}
-      {loading && logs.length === 0 ? (
-        <div className="space-y-3">
-          <div className="h-20 rounded-2xl bg-slate-200 dark:bg-white/5 animate-pulse" />
-          <div className="h-20 rounded-2xl bg-slate-200 dark:bg-white/5 animate-pulse" />
-        </div>
-      ) : logs.length === 0 ? (
-        <div className="p-10 rounded-2xl vault-glass text-center text-sm text-[var(--text-muted)]">
-          {COPY.emptyStates.activityTitle}
-        </div>
-      ) : (
-        <div className="relative pl-5 sm:pl-7 space-y-3">
-          <div
-            aria-hidden="true"
-            className="absolute left-5 sm:left-7 top-4 bottom-4 w-px bg-gradient-to-b from-indigo-500/50 via-violet-500/35 to-cyan-500/20"
-          />
-
-          {logs.map((entry, idx) => {
-            const meta = ACTION_META[entry.action] ?? {
-              badge: 'bg-slate-500/15 text-[var(--text-secondary)] border-[var(--border-subtle)]',
-              iconBg: 'bg-slate-500/15 border-slate-500/30 text-[var(--text-secondary)]',
-              icon: Lock,
-            };
-            const Icon = meta.icon;
-            const actionLabel = COPY.auditActions[entry.action] ?? entry.action;
-
-            return (
-              <motion.article
-                key={entry.id}
-                initial={{ opacity: 0, x: -10 }}
-                animate={{ opacity: 1, x: 0 }}
-                transition={{ duration: 0.18, delay: Math.min(idx * 0.02, 0.24) }}
-                className="relative pl-7 sm:pl-9"
-              >
-                <div
-                  aria-hidden="true"
-                  className={`absolute left-0 -translate-x-1/2 top-4 w-8 h-8 rounded-xl border flex items-center justify-center shadow-sm ${meta.iconBg}`}
+      {/* Vertical Timeline */}
+      <div className="rounded-2xl vault-glass p-4 sm:p-6">
+        {loading && logs.length === 0 ? (
+          <div className="py-10 text-center text-xs text-[var(--text-muted)]">
+            Loading audit timeline...
+          </div>
+        ) : logs.length === 0 ? (
+          <div className="py-10 text-center text-xs text-[var(--text-muted)]">
+            No matching audit entries.
+          </div>
+        ) : (
+          <ol className="relative space-y-3 border-l-2 border-[var(--border-strong)] ml-3 pl-5">
+            {logs.map((entry, idx) => {
+              const meta = ACTION_META[entry.action] ?? {
+                badge: 'bg-slate-500/15 text-[var(--text-secondary)] border-[var(--border-subtle)]',
+                Icon: Lock,
+              };
+              const ActionIcon = meta.Icon;
+              return (
+                <motion.li
+                  key={entry.id}
+                  initial={{ opacity: 0, x: -8 }}
+                  animate={{ opacity: 1, x: 0 }}
+                  transition={{ duration: 0.18, delay: Math.min(idx * 0.02, 0.25) }}
+                  className="relative rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-1)] p-3.5 sm:p-4 hover:border-indigo-500/35 transition"
                 >
-                  <Icon className="w-4 h-4" />
-                </div>
+                  <span
+                    aria-hidden="true"
+                    className={`absolute -left-[33px] top-4 w-6 h-6 rounded-full border flex items-center justify-center bg-[var(--bg-elevated)] ${meta.badge}`}
+                  >
+                    <ActionIcon className="w-3 h-3" />
+                  </span>
 
-                <div className="p-3.5 sm:p-4 rounded-2xl vault-glass vault-card-lift space-y-2 text-xs">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-2 min-w-0">
-                      <span className="font-semibold text-[var(--text-muted)]">
-                        #{entry.seq}
+                      <span className="font-mono text-xs text-[var(--text-muted)]">#{entry.seq}</span>
+                      <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold border ${meta.badge}`}>
+                        {entry.action}
                       </span>
-                      <span
-                        className={`inline-flex px-2.5 py-0.5 rounded-full text-xs font-semibold border ${meta.badge}`}
-                      >
-                        {actionLabel}
-                      </span>
+                      <span className="text-xs font-medium break-all">{entry.actor_email}</span>
                     </div>
 
-                    <span className="text-[11px] text-[var(--text-muted)] whitespace-nowrap">
-                      {formatFriendlyDateTime(entry.occurred_at)}
-                    </span>
+                    <div className="flex flex-wrap items-center gap-3 text-xs font-mono text-[var(--text-muted)]">
+                      <span>{entry.occurred_at.replace('T', ' ').replace('Z', '')}</span>
+                      <span title={`prev: ${entry.prev_hash}\nentry: ${entry.entry_hash}`}>
+                        {entry.entry_hash.slice(0, 10)}…
+                      </span>
+                    </div>
                   </div>
 
-                  <p className="text-sm font-medium text-[var(--text-primary)] leading-snug">
-                    {formatAuditSentence(entry)}
-                  </p>
-
-                  <details className="text-[11px] text-[var(--text-muted)]">
-                    <summary className="cursor-pointer font-medium hover:text-[var(--text-primary)]">
-                      Show technical details
-                    </summary>
-                    <div className="mt-2 p-2.5 rounded-xl bg-[var(--surface-2)] border border-[var(--border-subtle)] font-mono space-y-1 break-all">
-                      <div>Actor: {entry.actor_email}</div>
-                      <div>Timestamp (UTC): {entry.occurred_at}</div>
-                      <div>prev_hash: {entry.prev_hash}</div>
-                      <div>entry_hash: {entry.entry_hash}</div>
+                  {(entry.document_title || entry.target_email || entry.permission) && (
+                    <div className="mt-2 pt-2 border-t border-[var(--border-subtle)] flex flex-wrap gap-x-4 gap-y-1 text-xs text-[var(--text-secondary)]">
+                      {entry.document_title && (
+                        <span>
+                          Document: <strong className="font-medium">{entry.document_title}</strong>
+                        </span>
+                      )}
+                      {entry.target_email && (
+                        <span>
+                          Target: <strong className="font-medium">{entry.target_email}</strong>
+                        </span>
+                      )}
+                      {entry.permission && (
+                        <span className="font-mono">level: {entry.permission}</span>
+                      )}
                     </div>
-                  </details>
-                </div>
-              </motion.article>
-            );
-          })}
-        </div>
-      )}
+                  )}
+                </motion.li>
+              );
+            })}
+          </ol>
+        )}
+      </div>
 
+      {/* Pagination */}
       {pagination && pagination.totalPages > 1 && onPageChange && (
-        <div className="flex flex-wrap items-center justify-between gap-2 text-xs pt-1">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
           <span className="text-[var(--text-muted)]">
             Page {pagination.page} of {pagination.totalPages} ({pagination.total} events)
           </span>

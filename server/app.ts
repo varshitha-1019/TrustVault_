@@ -28,10 +28,11 @@ export async function seedAdminIfConfigured(db: DbAdapter, config: AppConfig): P
   const nowIso = new Date().toISOString();
 
   await db.transaction(async (tx) => {
+    const verifiedVal = db.dialect === 'postgres' ? true : 1;
     await tx.run(
-      `INSERT INTO users (id, email, name, password_hash, role, created_at)
-       VALUES (?, ?, ?, ?, 'admin', ?)`,
-      [adminId, config.adminSeed!.email, config.adminSeed!.name, passwordHash, nowIso]
+      `INSERT INTO users (id, email, name, password_hash, role, email_verified, created_at)
+       VALUES (?, ?, ?, ?, 'admin', ?, ?)`,
+      [adminId, config.adminSeed!.email, config.adminSeed!.name, passwordHash, verifiedVal, nowIso]
     );
     await appendAuditEvent(tx, {
       actorUserId: adminId,
@@ -43,6 +44,12 @@ export async function seedAdminIfConfigured(db: DbAdapter, config: AppConfig): P
 }
 
 export function createApp(db: DbAdapter, config: AppConfig): express.Express {
+  if (config.isProduction && !config.emailProviderConfigured) {
+    console.warn(
+      '[TrustVault WARNING] No production email provider configured (set EMAIL_PROVIDER=brevo, BREVO_API_KEY, and MAIL_FROM). Email verification is disabled so signups remain usable.'
+    );
+  }
+
   const app = express();
 
   app.set('etag', false);
@@ -90,7 +97,7 @@ export function createApp(db: DbAdapter, config: AppConfig): express.Express {
   });
 
   app.use('/api', createCsrfGuard(config));
-  app.use('/api', attachSession(db));
+  app.use('/api', attachSession(db, config));
 
   app.get('/api/health', async (_req, res, next) => {
     try {
