@@ -443,11 +443,14 @@ export function App() {
         mobileOffset={{ bottom: '148px', right: '16px', left: '16px' }}
         toastOptions={{
           classNames: {
-            toast: 'backdrop-blur-xl shadow-xl',
+            toast:
+              '!bg-white !text-slate-900 !border-slate-300 dark:!bg-[#0d122e] dark:!text-slate-100 dark:!border-indigo-500/40 shadow-xl',
+            info:
+              '!bg-indigo-50 !text-indigo-950 !border-indigo-300 dark:!bg-indigo-950 dark:!text-indigo-100 dark:!border-indigo-700',
             success:
-              '!bg-emerald-50 !text-emerald-900 !border-emerald-300 dark:!bg-emerald-950 dark:!text-emerald-100 dark:!border-emerald-700',
+              '!bg-emerald-50 !text-emerald-950 !border-emerald-300 dark:!bg-emerald-950 dark:!text-emerald-100 dark:!border-emerald-700',
             error:
-              '!bg-rose-50 !text-rose-900 !border-rose-300 dark:!bg-rose-950 dark:!text-rose-100 dark:!border-rose-700',
+              '!bg-rose-50 !text-rose-950 !border-rose-300 dark:!bg-rose-950 dark:!text-rose-100 dark:!border-rose-700',
           },
         }}
       />

@@ -9,7 +9,19 @@ export interface OutboxMessage {
 const testOutbox: OutboxMessage[] = [];
 
 export function getTestMailOutbox(): readonly OutboxMessage[] {
+  if (process.env.NODE_ENV !== 'test') return [];
   return testOutbox;
+}
+
+function parseSender(rawFrom: string): { name: string; email: string } {
+  const m = /^(.*)<([^>]+)>$/.exec(rawFrom.trim());
+  if (m) {
+    return {
+      name: m[1]!.trim().replace(/^["']|["']$/g, '') || 'TrustVault',
+      email: m[2]!.trim(),
+    };
+  }
+  return { name: 'TrustVault', email: rawFrom.trim() };
 }
 
 export function clearTestMailOutbox(): void {
@@ -33,7 +45,7 @@ export async function sendVerificationCodeEmail(
         'api-key': config.brevoApiKey,
       },
       body: JSON.stringify({
-        sender: { name: 'TrustVault', email: config.mailFrom },
+        sender: parseSender(config.mailFrom),
         to: [{ email: opts.email, name: opts.name }],
         subject: `${opts.code} is your TrustVault verification code`,
         textContent: `Hi ${opts.name},\n\nYour TrustVault verification code is: ${opts.code}\n\nThis code expires in 10 minutes. If you did not create a TrustVault account, you can ignore this email.\n`,

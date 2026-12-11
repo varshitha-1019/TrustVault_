@@ -92,6 +92,26 @@ This log documents key design checkpoints, real mistakes or gaps caught during A
 - **Why it was wrong:** Relying on an external `ffmpeg` binary fails in lean environments, and rendering dark media solely via React `theme === 'dark'` state misses external `.dark` class toggles.
 - **What we did:** Recorded the seamless 4-second `1280x720` loop directly in headless Chrome using `canvas.captureStream(30)` + `MediaRecorder` (`client/public/hero-bg.webm`, `172.3 KB`), and added `hidden dark:block` on the hero video/poster elements.
 
+## 18. Drifted Client Files Importing Non-Existent `./fileTypes` in WIP Commit `18cea5a`
+- **What happened:** On resuming `jwt-otp`, `npm run typecheck` failed on `DocumentViewPage.tsx` and `UploadModal.tsx` with `Cannot find module './fileTypes'`.
+- **Why it was wrong:** Nine client UI/HTML files in `18cea5a` had inadvertently reverted to pre-`c24c85e` snapshots instead of importing `../uiUtils` and `../copy`.
+- **What we did:** Restored those nine files (`client/index.html`, `client/public/theme-init.js`, `main.tsx`, `index.css`, `AuditTrailView.tsx`, `DocumentViewPage.tsx`, `HeroCanvas.tsx`, `ShareModal.tsx`, `UploadModal.tsx`) from `c24c85e` while preserving `OtpVerifyForm.tsx`, `AuthScreen.tsx`, `api.ts`, and `copy.ts`.
+
+## 19. Sonner `toast.info` Contrast Failure Caught by `axe-core` During OTP Flow
+- **What happened:** `node scripts/verify-ui.mjs` failed `axe-core` WCAG AA `color-contrast` on `li[data-index="1"] > div[data-content=""] > div[data-title=""]` during the `Check your email` OTP screenshot.
+- **Why it was wrong:** `App.tsx` had customized high-contrast classes only for `success` and `error` toasts, leaving `toast.info` with default `backdrop-blur` styling over the dark modal backdrop.
+- **What we did:** Added opaque, high-contrast base `toast` and `info` class overrides for both light and dark themes in `client/src/App.tsx` and re-verified `0` axe-core violations.
+
+## 20. `embedded-postgres` Shutdown Hang & Ephemeral Port in `scripts/run-pg-tests.mjs`
+- **What happened:** `npm run test:pg` completed all 12 tests plus migrate/seed on PostgreSQL, then hung indefinitely during cleanup in `embedded.stop()`.
+- **Why it was wrong:** On Windows, `embedded-postgres`'s `pg_ctl stop` and exit hooks can hold an open handle or collide on hardcoded port `55432`.
+- **What we did:** Updated `scripts/run-pg-tests.mjs` to allocate a free OS port, cap `embedded.stop()` at a 5-second timeout with Windows temp-dir retry handling, and exit cleanly.
+
+## 21. Anti-Enumeration Wording & Brevo `MAIL_FROM` Parsing Found During Audit
+- **What happened:** Auditing `server/routes/auth.ts` and `server/services/mail.ts` showed wrong-code errors returned `'Invalid verification code'` while unknown-email verification returned `'Invalid or expired verification code'`, and Brevo `sender.email` could fail if `MAIL_FROM` used `"Name <email>"` format.
+- **Why it was wrong:** Distinct error messages leak whether an email is registered on `/verify-email`, and Brevo's API requires a raw email address in `sender.email`.
+- **What we did:** Unified `/verify-email` error wording to `'Invalid or expired verification code'`, added `parseSender()` in `mail.ts`, guarded `getTestMailOutbox()` outside `NODE_ENV=test`, and added explicit assertions in `tests/security.test.ts`.
+
 ---
 
 ## MY OWN NOTES

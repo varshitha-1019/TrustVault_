@@ -753,6 +753,12 @@ describe(`TrustVault Security Guarantees & Hardening [${IS_PG_SUITE ? 'postgres'
     expect(
       await db.get('SELECT id FROM users WHERE email = ?', ['jagadeesh@gmail.com'])
     ).toBeUndefined();
+    const unknownAudit = await db.all<{ action: string }>(
+      'SELECT action FROM audit_logs WHERE actor_email = ?',
+      ['jagadeesh@gmail.com']
+    );
+    expect(unknownAudit.map((a) => a.action)).toEqual(['login_failed']);
+    expect((await verifyAuditChain(db)).valid).toBe(true);
 
     // Verify JWT shape in cookie (not in JSON body)
     const loginRes = await request(app)
@@ -844,7 +850,7 @@ describe(`TrustVault Security Guarantees & Hardening [${IS_PG_SUITE ? 'postgres'
     const firstCode = outbox1[0]!.code;
     expect(firstCode).toMatch(/^\d{6}$/);
 
-    // 2. Unverified user cannot log in or access documents
+    // 2. Unverified user cannot log in or reach documents (even if holding a signed JWT + session row)
     const unverifiedLogin = await request(otpApp)
       .post('/api/auth/login')
       .set(CSRF)
@@ -854,13 +860,53 @@ describe(`TrustVault Security Guarantees & Hardening [${IS_PG_SUITE ? 'postgres'
     expect(unverifiedLogin.headers['set-cookie']).toBeUndefined();
     expect((await request(otpApp).get('/api/documents/owned')).status).toBe(401);
 
-    // 3. Unknown email on resend gives generic 200 response
+    const unverifiedUserRow = await db.get<{ id: string }>(
+      'SELECT id FROM users WHERE email = ?',
+      ['jagadeesh@gmail.com']
+    );
+    const forcedSessionId = crypto.randomUUID();
+    await db.run(
+      `INSERT INTO sessions (id, user_id, token_hash, created_at, expires_at, revoked_at)
+       VALUES (?, ?, ?, ?, ?, NULL)`,
+      [
+        forcedSessionId,
+        unverifiedUserRow!.id,
+        crypto.randomUUID(),
+        new Date().toISOString(),
+        new Date(Date.now() + 3600_000).toISOString(),
+      ]
+    );
+    const unverifiedJwt = await new SignJWT({})
+      .setProtectedHeader({ alg: 'HS256', typ: 'JWT' })
+      .setSubject(unverifiedUserRow!.id)
+      .setJti(forcedSessionId)
+      .setIssuedAt()
+      .setExpirationTime('8h')
+      .setIssuer('trustvault')
+      .setAudience('trustvault')
+      .sign(new TextEncoder().encode(TEST_JWT_SECRET));
+    expect(
+      (
+        await request(otpApp)
+          .get('/api/documents/owned')
+          .set('Cookie', `tv_session=${unverifiedJwt}`)
+      ).status
+    ).toBe(401);
+
+    // 3. Unknown email on resend & verify-email gives generic responses
     const unknownResend = await request(otpApp)
       .post('/api/auth/resend-code')
       .set(CSRF)
       .send({ email: 'nobody-here@example.com' });
     expect(unknownResend.status).toBe(200);
     expect(unknownResend.body.message).toBe('If that email exists, a code was sent.');
+
+    const unknownVerify = await request(otpApp)
+      .post('/api/auth/verify-email')
+      .set(CSRF)
+      .send({ email: 'nobody-here@example.com', code: '123456' });
+    expect(unknownVerify.status).toBe(401);
+    expect(unknownVerify.body).toEqual({ error: 'Invalid or expired verification code' });
 
     // 4. Resend cooldown blocks immediate resend (< 60s)
     const cooldownRes = await request(otpApp)
@@ -882,13 +928,16 @@ describe(`TrustVault Security Guarantees & Hardening [${IS_PG_SUITE ? 'postgres'
     expect(outbox2).toHaveLength(2);
     const secondCode = outbox2[1]!.code;
 
-    // Old code fails if different (or verify wrong code increments attempts)
+    // Old code fails if different -> returns same generic error as unknown email
+    let expectedFailedCount = 0;
     if (secondCode !== firstCode) {
       const oldCodeRes = await request(otpApp)
         .post('/api/auth/verify-email')
         .set(CSRF)
         .send({ email: 'jagadeesh@gmail.com', code: firstCode });
       expect(oldCodeRes.status).toBe(401);
+      expect(oldCodeRes.body).toEqual(unknownVerify.body);
+      expectedFailedCount += 1;
     }
 
     // 6. Expired code fails
@@ -898,6 +947,7 @@ describe(`TrustVault Security Guarantees & Hardening [${IS_PG_SUITE ? 'postgres'
       .set(CSRF)
       .send({ email: 'jagadeesh@gmail.com', code: secondCode });
     expect(expiredCodeRes.status).toBe(401);
+    expectedFailedCount += 1;
 
     // Restore future expiry and test max 5 wrong attempts -> 6th attempt blocked even with valid code
     await db.run('UPDATE email_otps SET expires_at = ?, attempts = 0', [
@@ -910,12 +960,15 @@ describe(`TrustVault Security Guarantees & Hardening [${IS_PG_SUITE ? 'postgres'
         .set(CSRF)
         .send({ email: 'jagadeesh@gmail.com', code: wrongCode });
       expect(badRes.status).toBe(401);
+      expect(badRes.body).toEqual(unknownVerify.body);
+      expectedFailedCount += 1;
     }
     const sixthAttempt = await request(otpApp)
       .post('/api/auth/verify-email')
       .set(CSRF)
       .send({ email: 'jagadeesh@gmail.com', code: secondCode });
     expect(sixthAttempt.status).toBe(429);
+    expectedFailedCount += 1;
 
     // 7. Request fresh code after cooldown, verify -> logs in with JWT cookie
     await db.run('UPDATE email_otps SET last_sent_at = ?', ['2000-01-01T00:00:00.000Z']);
@@ -948,13 +1001,13 @@ describe(`TrustVault Security Guarantees & Hardening [${IS_PG_SUITE ? 'postgres'
       .send({ email: 'jagadeesh@gmail.com', code: thirdCode });
     expect(reuseRes.status).toBe(400);
 
-    // 9. Audit chain remains valid with exact-once logging
+    // 9. Audit chain remains valid with exact-once logging per step
     const logs = await db.all<{ action: string }>('SELECT action FROM audit_logs WHERE actor_email = ?', [
       'jagadeesh@gmail.com',
     ]);
     expect(logs.filter((l) => l.action === 'signup')).toHaveLength(1);
     expect(logs.filter((l) => l.action === 'login')).toHaveLength(1);
-    expect(logs.some((l) => l.action === 'login_failed')).toBe(true);
+    expect(logs.filter((l) => l.action === 'login_failed')).toHaveLength(expectedFailedCount);
     expect((await verifyAuditChain(db)).valid).toBe(true);
   });
 });

@@ -394,7 +394,7 @@ export function createAuthRouter(db: DbAdapter, config: AppConfig): Router {
             },
           });
         });
-        res.status(401).json({ error: 'Invalid verification code' });
+        res.status(401).json({ error: 'Invalid or expired verification code' });
         return;
       }
 

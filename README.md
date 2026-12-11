@@ -32,14 +32,17 @@ npm run build        # Production client + server build
 ```
 
 ## Key Features
-- **Plain-Language Interface & Interactive Help:** Everyday wording (`Can view only`, `Can view and download`, `Remove access`), `?` glossary tooltips, a dedicated **Help & Glossary** page (`/help`) with a collapsed **For technical reviewers** section, and a 5-step **Guided Tour**.
+- **Plain-Language Interface & Interactive Help:** Everyday wording (**Our 5 services**, `Can view only`, `Can view and download`, `Remove access`), `?` glossary tooltips, a dedicated **Help & Glossary** page (`/help`) with a collapsed **For technical reviewers** section, and a 5-step **Guided Tour**.
+- **Hybrid JWT Sessions & Email OTP Verification:** Signed HS256 JWT cookies (`jose`, `HttpOnly`, `SameSite=Lax`, 8h TTL) validated against live server-side `sessions` rows on every request so logout kills the token immediately, paired with 6-digit email OTP signup verification (`crypto.randomInt`, HMAC hash, 10m expiry, 5-attempt cap, 60s resend cooldown) via Brevo HTTPS API (`console` in local dev).
 - **Optional Share Expiry (`Access ends on...`):** Owners can set automatic end dates (`Never`, `1 day`, `7 days`, `30 days`, or custom date/time) and adjust them anytime; expired shares immediately return uniform `404` and record `access_denied`.
 - **Who Can See My Files (`/people`):** Per-person view of everyone who can access your files with one-click **Remove all access**.
 - **Friendly Activity Feed & Report Export:** Plain-sentence recent activity feed on the dashboard plus tamper-evident activity timeline (`/audit`, `/admin/audit`) with CSV export.
 
 ## UI & Security Previews
 
-![TrustVault Landing & Promises](./docs/screenshots/landing-dark-1440.png)
+![TrustVault Landing & Services](./docs/screenshots/landing-dark-1440.png)
+
+![TrustVault Email Verification (OTP)](./docs/screenshots/otp-verify-dark-1440.png)
 
 ![TrustVault Vault Dashboard](./docs/screenshots/dashboard-dark-1440.png)
 
@@ -65,7 +68,9 @@ Default passwords:
 See [`.env.example`](./.env.example). In `NODE_ENV=production`, startup refuses to boot without:
 - `DATABASE_URL` (PostgreSQL required; SQLite is disabled in production)
 - `APP_ORIGIN` (e.g. `https://trustvault.onrender.com`)
+- `JWT_SECRET` (`>= 32` chars, non-placeholder; auto-generated in `render.yaml`)
 - `ADMIN_EMAIL` and a strong `ADMIN_PASSWORD` (`>= 12` chars, mixed classes, non-placeholder)
+- Optional in production (recommended): `EMAIL_PROVIDER=brevo`, `BREVO_API_KEY`, `MAIL_FROM` (if omitted, TrustVault logs a startup warning and disables email verification so signups remain usable)
 
 ## Deployment
 

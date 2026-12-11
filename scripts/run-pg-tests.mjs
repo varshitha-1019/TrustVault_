@@ -6,9 +6,23 @@
  */
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import EmbeddedPostgres from 'embedded-postgres';
+
+function getFreePort() {
+  return new Promise((resolve, reject) => {
+    const srv = net.createServer();
+    srv.unref();
+    srv.on('error', reject);
+    srv.listen(0, '127.0.0.1', () => {
+      const addr = srv.address();
+      const port = typeof addr === 'object' && addr ? addr.port : 55432;
+      srv.close(() => resolve(port));
+    });
+  });
+}
 
 const vitestEntry = path.resolve('node_modules/vitest/vitest.mjs');
 const migrateEntry = path.resolve('dist/server/migrate.js');
@@ -21,7 +35,7 @@ async function main() {
 
   if (!databaseUrl) {
     pgDir = fs.mkdtempSync(path.join(os.tmpdir(), 'trustvault-epg-'));
-    const port = 55432;
+    const port = await getFreePort();
     embedded = new EmbeddedPostgres({
       databaseDir: pgDir,
       user: 'postgres',
@@ -70,12 +84,20 @@ async function main() {
     }
   } finally {
     if (embedded) {
-      await embedded.stop().catch(() => {});
+      await Promise.race([
+        embedded.stop().catch(() => {}),
+        new Promise((resolve) => setTimeout(resolve, 5000)),
+      ]);
     }
     if (pgDir) {
-      fs.rmSync(pgDir, { recursive: true, force: true });
+      try {
+        fs.rmSync(pgDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+      } catch {
+        // Ignore transient Windows file lock on cleanup
+      }
     }
   }
+  process.exit(0);
 }
 
 main().catch((err) => {
